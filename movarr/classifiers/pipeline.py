@@ -382,10 +382,10 @@ async def classify_item(
         return resolve_country_folder(
             top.get("original_language"),
             top.get("origin_country"),
-            country_format="english_name",
+            country_format="iso_code",
             tmdb_language=cfg.tmdb_language,
             home_country=settings.home_country,
-        )
+        ) or None
 
     def _dest_for(cat_obj: Any) -> tuple[str, list[str]]:
         if not cat_obj:
@@ -405,10 +405,10 @@ async def classify_item(
     locale = resolve_country_folder(
         top.get("original_language"),
         top.get("origin_country"),
-        country_format=settings.country_format,
+        country_format="iso_code",
         tmdb_language=cfg.tmdb_language,
         home_country=settings.home_country,
-    )
+    ) or None
     threshold = (
         settings.imdb_auto_confidence
         if hit_provider.lower() == "imdb"
@@ -422,7 +422,7 @@ async def classify_item(
     )
 
     matched_cat = settings.match_metadata_category(
-        top_kind, hit_genres, country_en, bool(top.get("adult", False))
+        top_kind, hit_genres, top.get("origin_country") or country_en, bool(top.get("adult", False))
     )
 
     # Case 2: Confident primary metadata rule match across user-defined category rules
@@ -550,7 +550,7 @@ async def _fallback_or_ask(
             action,
             f"Case 3 ({provider_label} — {cat_rule.name})",
             category=cat_rule.id,
-            locale=final_country if cat_rule.use_country_folder else None,
+            locale=ai_origin_country[0] if (cat_rule.use_country_folder and ai_origin_country) else None,
             country=final_country or "",
             origin_country=ai_origin_country,
             confidence=g_conf,

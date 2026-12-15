@@ -276,7 +276,7 @@ class ReorganizeMediaJob(BaseJob):
             resolve_country_folder(
                 original_language or None,
                 None,
-                country_format="english_name",
+                country_format="iso_code",
                 tmdb_language=self.cfg.tmdb_language,
                 home_country=self.settings.home_country,
             )
@@ -398,7 +398,7 @@ class ReorganizeMediaJob(BaseJob):
                 target_locale = res.locale
                 if not target_locale and len(src_rel.parts) >= 3:
                     target_locale = resolve_folder_to_country(
-                        src_rel.parts[1], self.settings.country_format
+                        src_rel.parts[1], "iso_code"
                     )
 
                 if res.dest_rel_dir:

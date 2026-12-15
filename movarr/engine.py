@@ -669,7 +669,7 @@ class MovarrEngine:
                     if arr_type == "sonarr":
                         tvdb_id = await self.tmdb.fetch_tvdb_id(tmdb_id)
                     arr_note = await self.arr.register_if_applicable(
-                        cat_for_arr, rel_dir, move_res.dest_name, locale, tmdb_id, tvdb_id
+                        cat_for_arr, rel_dir, move_res.dest_name, resolved_origin_country or locale, tmdb_id, tvdb_id
                     )
                     if arr_note:
                         notes.append(arr_note.strip(" ()"))
@@ -1378,7 +1378,7 @@ class MovarrEngine:
                 self.state.set(
                     name,
                     status="moved",
-                    locale=country_val or None,
+                    locale=res.locale or (res.origin_country[0] if res.origin_country else None),
                     matched_title=res.matched_title,
                     tmdb_id=res.tmdb_id,
                     imdb_id=res.imdb_id,

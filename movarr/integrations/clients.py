@@ -339,14 +339,18 @@ class ArrClient:
             return False
 
     @staticmethod
-    def should_register(cat: CategoryRule, locale: str | None) -> bool:
+    def should_register(cat: CategoryRule, locale: str | list[str] | None) -> bool:
         if cat.arr_type not in ("radarr", "sonarr"):
             return False
         if not cat.arr_countries:
             return True
         if not locale:
             return False
-        return locale.lower() in {c.lower() for c in cat.arr_countries}
+        from ..core.config import normalize_country_codes
+
+        allowed = set(normalize_country_codes(cat.arr_countries))
+        item_codes = set(normalize_country_codes(locale))
+        return bool(item_codes and (item_codes & allowed))
 
     async def list_radarr_movies(self) -> dict[int, dict[str, Any]]:
         """Return mapping of tmdbId -> full Radarr movie payload."""

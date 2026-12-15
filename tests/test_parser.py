@@ -405,14 +405,31 @@ class TestParser(unittest.TestCase):
             self.assertEqual(meta.get("origin_country"), ["JP"])
             self.assertEqual(meta.get("original_language"), "en")
             self.assertNotIn("country", meta)
-            codes, derived = resolve_meta_country(meta)
+            codes, primary_iso = resolve_meta_country(meta)
             self.assertEqual(codes, ["JP"])
-            self.assertEqual(derived, "Japan")
+            self.assertEqual(primary_iso, "JP")
 
-            # Empty raw fields fall back to DB locale
-            db_codes, db_derived = resolve_meta_country({}, fallback_locale="United Kingdom")
+            # Empty raw fields fall back to DB locale (ISO code or legacy English name)
+            db_codes, db_iso = resolve_meta_country({}, fallback_locale="GB")
             self.assertEqual(db_codes, ["GB"])
-            self.assertEqual(db_derived, "United Kingdom")
+            self.assertEqual(db_iso, "GB")
+            legacy_codes, legacy_iso = resolve_meta_country({}, fallback_locale="United Kingdom")
+            self.assertEqual(legacy_codes, ["GB"])
+            self.assertEqual(legacy_iso, "GB")
+
+            # TmdbRule & ArrClient normalize English country names to ISO codes and match multi-country origin lists
+            from movarr.core.config import CategoryRule, TmdbRule
+            from movarr.integrations.clients import ArrClient
+
+            rule = TmdbRule.from_any({"enabled": True, "media_type": "tv", "countries": ["United States", "GB"]})
+            self.assertEqual(rule.countries, ["US", "GB"])
+            self.assertTrue(rule.matches("tv", ["Drama"], ["JP", "GB"], False))
+            self.assertFalse(rule.matches("tv", ["Drama"], ["JP", "KR"], False))
+
+            cat = CategoryRule.from_dict({"id": "c1", "name": "Movies", "folder": "Movies/{country}", "arr_type": "radarr", "arr_countries": ["United States", "United Kingdom"]})
+            self.assertEqual(cat.arr_countries, ["US", "GB"])
+            self.assertTrue(ArrClient.should_register(cat, ["JP", "US"]))
+            self.assertFalse(ArrClient.should_register(cat, ["JP"]))
 
 
 if __name__ == "__main__":

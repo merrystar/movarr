@@ -44,8 +44,8 @@ def resolve_meta_country(
     tmdb_language: str = "en-US",
     home_country: str = "United States",
 ) -> tuple[list[str], str]:
-    """Extract (origin_country_codes, derived_country_english) from .movarr.json, falling back to DB locale only when raw fields are absent."""
-    from .parser import resolve_country_folder, resolve_folder_to_country
+    """Extract (origin_country_codes, primary_iso_code) from .movarr.json, falling back to DB locale only when raw fields are absent."""
+    from .parser import resolve_country_folder
 
     m = meta if isinstance(meta, dict) else {}
     le = loose_entry if isinstance(loose_entry, dict) else {}
@@ -54,21 +54,17 @@ def resolve_meta_country(
     orig_lang = str(m.get("original_language") or le.get("original_language") or "").strip() or None
 
     if origin_codes or orig_lang:
-        derived = resolve_country_folder(
+        primary_iso = resolve_country_folder(
             orig_lang,
             origin_codes or None,
-            country_format="english_name",
+            country_format="iso_code",
             tmdb_language=tmdb_language,
             home_country=home_country,
         )
-        return origin_codes, derived
+        return origin_codes, primary_iso
 
-    db_locale = str(fallback_locale or "").strip()
-    if db_locale:
-        norm_en = resolve_folder_to_country(db_locale, "english_name") or db_locale
-        return normalize_origin_country(None, fallback_country=norm_en), norm_en
-
-    return [], ""
+    db_codes = normalize_origin_country(None, fallback_country=str(fallback_locale or "").strip())
+    return db_codes, (db_codes[0] if db_codes else "")
 
 
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> bool:

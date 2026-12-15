@@ -49,7 +49,7 @@ class TestClassifiers(unittest.TestCase):
                     ),
                 )
             )
-            self.assertEqual((r1.action, r1.category, r1.locale, r1.tmdb_id), ("auto", "c0000001", "Japan", 372058))
+            self.assertEqual((r1.action, r1.category, r1.locale, r1.tmdb_id), ("auto", "c0000001", "JP", 372058))
 
             # 2) Multi-episode TV anime tie with Movie -> Animations
             dn = Path(td) / "Death Note"
@@ -575,7 +575,7 @@ class TestClassifiers(unittest.TestCase):
             self.assertEqual(res.action, "auto")
             self.assertEqual(res.category, "c0000001")
             self.assertEqual(res.tmdb_id, 317505)
-            self.assertEqual(res.locale, "Japan")
+            self.assertEqual(res.locale, "JP")
 
             # Multi-part split movie (CD1 / CD2) is also treated as a single movie, not TV
             split_sample = d / "심야식당 (Midnight Diner 2015) Split"

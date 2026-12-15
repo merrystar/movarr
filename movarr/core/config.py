@@ -36,6 +36,26 @@ def generate_category_id() -> str:
     return uuid.uuid4().hex[:8]
 
 
+def normalize_country_codes(raw: Any) -> list[str]:
+    """Normalize country names or ISO alpha-2 codes into unique uppercase ISO codes (e.g. ['US', 'GB'])."""
+    if not raw:
+        return []
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple, set)) else []
+    from .parser import resolve_folder_to_country
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in items:
+        s = str(entry or "").strip()
+        if not s:
+            continue
+        code = s.upper() if (len(s) == 2 and s.isalpha()) else (resolve_folder_to_country(s, "iso_code") or s.upper())
+        if code and code not in seen:
+            seen.add(code)
+            out.append(code)
+    return out
+
+
 @dataclass
 class TmdbRule:
     enabled: bool = False
@@ -80,7 +100,7 @@ class TmdbRule:
             media_type=mtype,
             include_genres=normalize_genre_list(raw.get("include_genres")),
             exclude_genres=normalize_genre_list(raw.get("exclude_genres")),
-            countries=[str(c).strip() for c in (raw.get("countries") or []) if str(c).strip()],
+            countries=normalize_country_codes(raw.get("countries")),
             adult=adult_mode,
         )
 
@@ -109,7 +129,7 @@ class TmdbRule:
         self,
         media_type: str,
         genres: list[str] | list[int],
-        country_english: str | None,
+        country_english: str | list[str] | None,
         is_adult: bool,
     ) -> bool:
         from ..classifiers.base import expand_genre_tokens, normalize_genre_name
@@ -133,8 +153,9 @@ class TmdbRule:
             if exc and any(g in gset for g in exc):
                 return False
         if self.countries:
-            allowed = {c.lower() for c in self.countries}
-            if not country_english or country_english.lower() not in allowed:
+            allowed = set(normalize_country_codes(self.countries))
+            item_codes = set(normalize_country_codes(country_english))
+            if not item_codes or not (item_codes & allowed):
                 return False
         return True
 
@@ -297,7 +318,7 @@ class CategoryRule:
             title_folder_template=str(d.get("title_folder_template") or "{title} ({year})").strip() or "{title} ({year})",
             plex_sync_subfolders=bool(d.get("plex_sync_subfolders", False)),
             arr_type=str(d.get("arr_type", "none")).strip().lower(),
-            arr_countries=[str(c).strip() for c in (d.get("arr_countries") or []) if str(c).strip()],
+            arr_countries=normalize_country_codes(d.get("arr_countries")),
             auto_move=bool(d.get("auto_move", True)),
             ai_criteria=str(d.get("ai_criteria", "")).strip(),
         )
@@ -772,6 +793,12 @@ class SettingsStore:
                 arr_sec["rules"] = legacy_rules
             elif not isinstance(arr_sec.get("rules"), list):
                 arr_sec["rules"] = []
+            else:
+                arr_sec["rules"] = [
+                    {**r, "countries": normalize_country_codes(r.get("countries"))}
+                    for r in arr_sec["rules"]
+                    if isinstance(r, dict)
+                ]
             if "auto_register_enabled" not in (raw_int.get(arr_key) or {}):
                 arr_sec["auto_register_enabled"] = bool(arr_sec["rules"])
         return merged

@@ -85,6 +85,13 @@
 
   const uiLanguageOptions: SelectOption[] = buildUiLanguageOptions();
 
+  const countryCodeOptions = $derived<SelectOption[]>(
+    countryOptions.map((opt) => ({
+      value: countryCodeByName[opt.value] || opt.value,
+      label: opt.label,
+    }))
+  );
+
   const destPathTokens = $derived.by(() => {
     const home = (settings.general.home_country || 'United States').trim();
     const homeCode = countryCodeByName[home] || 'KR';
@@ -1890,7 +1897,7 @@
                           <div class="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
                             <span>{m.cat_rule_origin_countries()}</span>
                             <MultiSelect
-                              options={countryOptions}
+                              options={countryCodeOptions}
                               bind:values={cat.tmdb_rule.countries}
                               placeholder={m.cat_rule_all_countries()}
                               searchPlaceholder={m.cat_rule_search_countries()}
@@ -3186,7 +3193,7 @@
                             </button>
                           </div>
                           <MultiSelect
-                            options={countryOptions}
+                            options={countryCodeOptions}
                             bind:values={rule.countries}
                             placeholder={m.arr_countries_placeholder()}
                             searchPlaceholder={m.setup_country_search()}
@@ -3308,7 +3315,7 @@
                             </button>
                           </div>
                           <MultiSelect
-                            options={countryOptions}
+                            options={countryCodeOptions}
                             bind:values={rule.countries}
                             placeholder={m.arr_countries_placeholder()}
                             searchPlaceholder={m.setup_country_search()}

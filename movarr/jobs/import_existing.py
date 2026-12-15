@@ -230,7 +230,7 @@ class ImportExistingMediaJob(BaseJob):
                 rel_parent = src_rel.parent.as_posix()
                 locale = res.locale
                 if not locale and len(src_rel.parts) >= 3 and is_country_or_locale_folder(src_rel.parts[1]):
-                    locale = resolve_folder_to_country(src_rel.parts[1], self.settings.country_format)
+                    locale = resolve_folder_to_country(src_rel.parts[1], "iso_code")
 
                 has_metadata_match = bool(res.tmdb_id or res.imdb_id or res.matched_title)
 
