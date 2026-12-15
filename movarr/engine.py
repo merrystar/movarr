@@ -1390,16 +1390,55 @@ class MovarrEngine:
                 ok, detail = await self.relocate_moved_item(updated_rec, res.category)
                 return ok, f"Reclassified ({res.reason}) — {detail}"
 
-            # Case 2: Queue / non-moved item in INBOX_DIR -> re-run classification and refresh suggestion
+            # Case 2: Queue / non-moved item in INBOX_DIR -> run full classify flow (auto-move on match, else refresh pending)
             inbox_path = self.cfg.torrent_dir / name
             if not inbox_path.exists():
                 return False, f"Source item no longer exists in {self.cfg.torrent_dir}"
             res = await classify_item(inbox_path, self.cfg, self.settings, tmdb, gemini)
+            if res.action == "auto" and res.category:
+                self._stability.forget(name)
+                ok, detail = await self.execute_move(
+                    name,
+                    res.category,
+                    res.reason,
+                    auto=True,
+                    locale=res.locale,
+                    matched_title=res.matched_title,
+                    original_title=res.original_title,
+                    year=res.year,
+                    media_type=res.media_type,
+                    country=res.country,
+                    origin_country=res.origin_country,
+                    original_language=res.original_language,
+                    primary_genre=res.primary_genre,
+                    tmdb_id=res.tmdb_id,
+                    imdb_id=res.imdb_id,
+                    dest_rel_dir=res.dest_rel_dir,
+                )
+                if ok:
+                    if self.bot_hub and rec.get("message_id"):
+                        await self.bot_hub.discord.edit_prompt(
+                            rec.get("message_id"),
+                            t("bot_moved", self.settings.ui_language, name=name, detail=detail),
+                        )
+                    return True, f"Reclassified & moved ({res.reason}) — {detail}"
+                self.state.set(
+                    name,
+                    status="pending",
+                    suggested=res.category,
+                    locale=res.locale or (res.origin_country[0] if res.origin_country else None),
+                    matched_title=res.matched_title,
+                    tmdb_id=res.tmdb_id,
+                    imdb_id=res.imdb_id,
+                    reason=f"{res.reason} — {detail}",
+                )
+                return False, f"Reclassified `{name}` but move failed: {detail}"
+
             self.state.set(
                 name,
                 status="pending",
                 suggested=res.category or "",
-                locale=res.locale or res.country or None,
+                locale=res.locale or (res.origin_country[0] if res.origin_country else None),
                 matched_title=res.matched_title,
                 tmdb_id=res.tmdb_id,
                 imdb_id=res.imdb_id,
