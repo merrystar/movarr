@@ -42,6 +42,7 @@ JobIdName = Literal[
     "scan_inbox",
     "process_existing_inbox",
     "import_existing_media",
+    "refresh_metadata",
     "reorganize_media",
     "sync_plex",
     "sync_arr",
