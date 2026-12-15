@@ -36,6 +36,8 @@ services:
 
 `docker compose up -d`로 바로 실행할 수 있습니다.
 
+> **풀스택 예시:** **Movarr + qBittorrent(또는 Transmission) + Radarr + Sonarr + Bazarr**를 단일 `/data` 마운트와 통일된 `PUID`/`PGID`/`UMASK`로 묶은 통합 예시는 [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml)을 참고하세요.
+
 ### 방법 B: Python 가상환경 (Linux / macOS / Windows)
 
 ```bash

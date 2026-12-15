@@ -36,6 +36,8 @@ services:
 
 Start with `docker compose up -d`.
 
+> **Full Media Stack Example:** Need a ready-to-use Compose file combining **Movarr + qBittorrent (or Transmission) + Radarr + Sonarr + Bazarr** with unified `/data` mounts and `PUID`/`PGID`/`UMASK`? See [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml).
+
 ### Option B: Python Virtual Environment (Linux / macOS / Windows)
 
 ```bash
