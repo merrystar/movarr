@@ -55,7 +55,7 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 | **3단계 분류 파이프라인** | 플러그형 제목 파서 폴백(`내장`, `GuessIt`, `Aniparse`, `Anitopy`, `PTT`, `PTN`, 커스텀 `.py`) → 우선순위를 지정할 수 있는 독립 **TMDB & IMDb(OMDb)** 제공자 → 순서형 **멀티 AI 폴백 체인**(`Gemini Decisions`, `Jev`, `OpenAI Decisions`, `OpenAI-Compatible`, `Anthropic Claude`) → 수동 검토 |
 | **안전 이동 및 되돌리기** | 열려 있는 쓰기 핸들 감지(Linux `/proc`), 연속 무변화 안정성 스캔, 진행 중 토렌트 보호, `local` / `symlink` / `ssh_linux` / `ssh_windows` 백엔드, 다른 디스크 간 복사 무결성 검증, `.plexmatch` 보존, 자립형 `.movarr.json` 복구, 원클릭 **이동 되돌리기** |
 | **자유로운 폴더 템플릿 빌더** | `{country}`, `{country_local}`, `{country_code}`, `{region}`, `{year}`, `{genre}`, `{title}`, `{tmdb_id}`, `{imdb_id}` 토큰을 조합해 다중 계층 경로와 Plex/Jellyfin 표준 폴더명 자동 생성 |
-| **유지보수 작업** | `Inbox 지금 스캔`, `기존 Inbox 항목 처리`, `기존 미디어 가져오기`, `미디어 재정리`, `Plex 라이브러리 동기화`, `.plexmatch 파일 동기화`, `Radarr & Sonarr 동기화`, `미디어 동기화 및 복구` — 모두 `미리 보기`, 실시간 진행률, 5필드 **크론 스케줄링** 지원 |
+| **유지보수 작업** | `Inbox 지금 스캔`, `기존 Inbox 항목 처리`, `기존 미디어 가져오기`, `미디어 재정리`, `Plex 라이브러리 동기화`, `.plexmatch 파일 동기화`, `Radarr & Sonarr 동기화`, `DB · .movarr.json 동기화 및 복구` — 모두 `미리 보기`, 실시간 진행률, 5필드 **크론 스케줄링** 지원 |
 | **봇 및 알림** | **Discord**, **Telegram**, **Slack**, **ntfy** 인터랙티브 분류 버튼 및 마그넷/`.torrent` 추가; **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, **Slack** 단방향 푸시 알림 |
 | **미디어 스택 연동** | **Transmission & qBittorrent**(v5.2+ 무상태 API 키 인증 지원), **Plex** 부분 스캔 및 TV 하위 폴더 위치 동기화, **Radarr / Sonarr** v3 자동 등록(이를 통해 **Bazarr** 자막 연동 — Bazarr와 직접 연동하지는 않음) |
 | **모던 WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, 초기 설정 마법사, 세션 쿠키 인증, 자동/라이트/다크 테마, **영어 & 한국어** 다국어, `/api/docs` OpenAPI 문서 |
@@ -70,7 +70,7 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
   1. `MOVE_BACKEND=symlink`로 설정합니다.
   2. 카테고리별 **작품 폴더로 감싸기 및 이름 변경**을 켜고 템플릿을 `{title} ({year}) {tmdb-{tmdb_id}}`로 지정합니다.
   3. Movarr가 `MEDIA_DIR`에 깔끔한 작품 폴더 + `.plexmatch` + 파일별 상대 심볼릭 링크를 생성하고, Inbox 원본과 시딩은 그대로 유지합니다.
-  4. 나중에 탐색기에서 수동 이동해 링크가 깨져도 **작업 → 미디어 동기화 및 복구** 한 번으로 자동 복구할 수 있습니다.
+  4. 나중에 탐색기에서 수동 이동해 링크가 깨져도 **작업 → DB · .movarr.json 동기화 및 복구** 한 번으로 자동 복구할 수 있습니다.
 
 </details>
 

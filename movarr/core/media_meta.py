@@ -278,17 +278,17 @@ def record_loose_file_meta(
         origin_country if origin_country is not None else prev_oc,
     )
     entry: dict[str, Any] = {
-        "category_id": category_id,
-        "media_type": media_type,
-        "title": title,
-        "original_title": original_title,
-        "year": year,
+        "category_id": category_id or prev_file.get("category_id") or "",
+        "media_type": media_type or prev_file.get("media_type") or "",
+        "title": title or prev_file.get("title") or "",
+        "original_title": original_title or prev_file.get("original_title") or "",
+        "year": year if year is not None else prev_file.get("year"),
         "origin_country": resolved_oc,
-        "original_language": original_language,
-        "primary_genre": primary_genre,
-        "tmdb_id": tmdb_id,
-        "imdb_id": imdb_id,
-        "move_backend": move_backend,
+        "original_language": original_language or prev_file.get("original_language") or "",
+        "primary_genre": primary_genre or prev_file.get("primary_genre") or "",
+        "tmdb_id": tmdb_id if tmdb_id is not None else prev_file.get("tmdb_id"),
+        "imdb_id": imdb_id or prev_file.get("imdb_id") or "",
+        "move_backend": move_backend or prev_file.get("move_backend") or "",
         "moved_at": int(time.time()),
     }
     effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars

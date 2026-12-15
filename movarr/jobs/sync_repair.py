@@ -123,8 +123,8 @@ class SyncRepairJob(BaseJob):
 
     supports_dry_run = True
     option_flags = [
-        {"key": "full_sync", "label": "Full Sync (refresh all DB & .movarr.json records)", "default": False},
-        {"key": "prune_missing", "label": "Prune history records missing from disk", "default": False},
+        {"key": "full_sync", "label": "Force Full Sync (overwrite already matched DB & .movarr.json entries)", "default": False},
+        {"key": "prune_missing", "label": "Prune DB records missing from disk", "default": False},
     ]
 
     def __init__(self, cfg: Config, settings: SettingsStore, state: StateStore) -> None:
@@ -138,13 +138,13 @@ class SyncRepairJob(BaseJob):
 
     @property
     def name(self) -> str:
-        return "Sync & Repair Media"
+        return "Sync DB & .movarr.json"
 
     @property
     def description(self) -> str:
         return (
-            "Scan configured category folders to backfill missing .movarr.json & dst_path records, "
-            "repair broken relative symlinks after manual moves, and re-sync or restore movarr.db history."
+            "Reconcile movarr.db with on-disk .movarr.json files: restore or update DB history from .movarr.json, "
+            "backfill missing .movarr.json entries from DB, and repair broken relative symlinks after manual moves."
         )
 
     def _category_scan_roots(self) -> list[Path]:

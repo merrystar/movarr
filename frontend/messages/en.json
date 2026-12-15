@@ -401,9 +401,9 @@
 
   "job_opt_overwrite": "Overwrite existing .plexmatch files",
   "job_opt_overwrite_tip": "Rewrite existing .plexmatch files instead of skipping them. Even with 'Re-fetch metadata' enabled, this option must also be checked to update existing .plexmatch files.",
-  "job_opt_full_sync": "Full Sync (refresh all DB & .movarr.json records)",
-  "job_opt_full_sync_tip": "Without calling TMDB/IMDb/AI, rewrite every .movarr.json and DB path/status record from current disk state (even already synced items).",
-  "job_opt_prune_missing": "Prune history records missing from disk",
+  "job_opt_full_sync": "Force Full Sync (overwrite already matched DB & .movarr.json entries)",
+  "job_opt_full_sync_tip": "By default only missing or mismatched paths are updated. Enable this to force re-syncing all DB fields (title, country, IDs) from .movarr.json and rewriting .movarr.json records without calling external APIs.",
+  "job_opt_prune_missing": "Prune DB records missing from disk",
   "job_opt_prune_missing_tip": "Remove moved history entries from movarr.db when the files no longer exist on disk.",
   "jobs_toggle_details_aria": "Toggle details for {name}",
   "jobs_last_run_tip": "Last run: {time}",
@@ -671,8 +671,8 @@
   "job_desc_sync_plexmatch": "Scan DB-tracked media folders in categories with .plexmatch enabled and generate missing .plexmatch files from existing classification or metadata matches.",
   "job_name_sync_arr": "Sync Radarr & Sonarr",
   "job_desc_sync_arr": "Scan moved media items with existing TMDB IDs (from .movarr.json or DB) and register any missing titles in Radarr or Sonarr according to your Integration rules.",
-  "job_name_sync_repair": "Sync & Repair Media",
-  "job_desc_sync_repair": "Scan configured category folders to backfill missing .movarr.json & dst_path records, repair broken relative symlinks after manual moves, and re-sync or restore movarr.db history.",
+  "job_name_sync_repair": "Sync DB & .movarr.json",
+  "job_desc_sync_repair": "Reconcile movarr.db with on-disk .movarr.json files: restore or update DB history from .movarr.json, backfill missing .movarr.json entries from DB, and repair broken relative symlinks after manual moves.",
 
   "jobs_status_idle": "Idle",
   "jobs_status_running": "Running",
