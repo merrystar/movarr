@@ -175,6 +175,7 @@ def record_folder_source(
     primary_genre: str = "",
     tmdb_id: int | None = None,
     imdb_id: str = "",
+    incomplete: bool = False,
 ) -> bool:
     """Create or update <folder>/.movarr.json with full token metadata and source entry."""
     existing = read_meta(folder) or {}
@@ -217,6 +218,8 @@ def record_folder_source(
         "imdb_id": imdb_id or existing.get("imdb_id") or "",
         "sources": sources,
     }
+    if incomplete:
+        payload["incomplete"] = True
     # Preserve loose-file map if somehow co-located
     if isinstance(existing.get("files"), dict) and existing["files"]:
         payload["files"] = existing["files"]
@@ -264,6 +267,7 @@ def record_loose_file_meta(
     primary_genre: str = "",
     tmdb_id: int | None = None,
     imdb_id: str = "",
+    incomplete: bool = False,
 ) -> bool:
     """Record an unwrapped loose file entry inside <bucket_dir>/.movarr.json['files']."""
     existing = read_meta(bucket_dir) or {"version": 1}
@@ -287,6 +291,8 @@ def record_loose_file_meta(
         "move_backend": move_backend or prev_file.get("move_backend") or "",
         "moved_at": int(time.time()),
     }
+    if incomplete:
+        entry["incomplete"] = True
     effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
@@ -341,6 +347,43 @@ def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
         return True
     popped = pop_loose_file_meta(parent, dst_path.name)
     return popped is not None
+
+
+def is_meta_incomplete(rec: dict[str, Any], media_dir: Path) -> bool:
+    """Return True when a moved item's .movarr.json is missing or flagged as incomplete (e.g. DB backfill)."""
+    dst_raw = str(rec.get("dst_path") or "").strip()
+    if not dst_raw:
+        return False
+    dst_path = Path(dst_raw)
+    if not dst_path.exists() and not dst_path.is_symlink():
+        return False
+    try:
+        dst_path.relative_to(media_dir)
+    except ValueError:
+        return False
+
+    name = str(rec.get("name") or "").strip()
+    is_dir = dst_path.is_dir()
+    meta_dir = dst_path if is_dir else dst_path.parent
+    meta = read_meta(meta_dir)
+    if not meta:
+        return True
+
+    if is_dir:
+        sources = meta.get("sources")
+        if not isinstance(sources, list) or not sources:
+            return True
+        return bool(meta.get("incomplete", False))
+
+    sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+    if any(isinstance(s, dict) and s.get("name") == name for s in sources):
+        return bool(meta.get("incomplete", False))
+
+    files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
+    entry = files_map.get(dst_path.name)
+    if not isinstance(entry, dict):
+        return True
+    return bool(entry.get("incomplete", False))
 
 
 def resolve_moved_item_category(

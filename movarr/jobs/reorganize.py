@@ -34,7 +34,7 @@ from ..core.parser import (
     resolve_country_folder,
     resolve_folder_to_country,
 )
-from ..integrations import ArrClient, sync_plex_locations, write_plexmatch_if_needed
+from ..integrations import ArrClient, sync_plex_locations
 from .base import BaseJob, JobRunContext
 
 
@@ -168,13 +168,7 @@ class ReorganizeMediaJob(BaseJob):
     """Retroactively reorganize existing items in country-enabled media folders."""
 
     supports_dry_run = True
-    option_flags = [
-        {
-            "key": "ignore_cached_meta",
-            "label": "Re-fetch metadata (ignore existing classification)",
-            "default": False,
-        },
-    ]
+    option_flags: list[dict[str, Any]] = []
 
     def __init__(
         self,
@@ -199,8 +193,8 @@ class ReorganizeMediaJob(BaseJob):
     @property
     def description(self) -> str:
         return (
-            "Re-classify and relocate existing media items to match updated Destination Path and "
-            "Title Folder Name Templates, move sidecar subtitles, write .plexmatch files, and clean up empty folders."
+            "Relocate and rename tracked media items based on .movarr.json metadata to match updated "
+            "Destination Path and Title Folder Name Templates, move sidecar subtitles, and clean up empty folders."
         )
 
     @staticmethod
@@ -486,10 +480,6 @@ class ReorganizeMediaJob(BaseJob):
                                 imdb_id=res.imdb_id,
                                 dst_path=str(full_path),
                             )
-                    if cat.write_plexmatch:
-                        write_plexmatch_if_needed(
-                            full_path, res.matched_title, res.tmdb_id, dry_run=dry_run, imdb_id=res.imdb_id
-                        )
                     ctx.log("INFO", f"[OK] already in place: {src_rel}")
                     already_ok_count += 1
                     ctx.inc_metric("already_ok")
@@ -503,10 +493,6 @@ class ReorganizeMediaJob(BaseJob):
                     ctx.log("INFO", f"[PLAN] {src_rel} ==> {dst_rel} ({res.reason})")
                     for s_rel in sidecar_rels:
                         ctx.log("INFO", f"[PLAN]   + sidecar: {s_rel} ==> {move_parent_rel / s_rel.name}")
-                    if cat.write_plexmatch and full_path.is_dir():
-                        write_plexmatch_if_needed(
-                            full_path, res.matched_title, res.tmdb_id, dry_run=True, imdb_id=res.imdb_id
-                        )
                     moved_items.append({"src": str(src_rel), "dst": str(dst_rel), "reason": res.reason})
                     moved_count += 1
                     ctx.inc_metric("planned")
@@ -599,14 +585,6 @@ class ReorganizeMediaJob(BaseJob):
                                 dst_path=str(new_dst_abs),
                             )
 
-                    if cat.write_plexmatch and (is_dir_item or rendered_folder_name):
-                        write_plexmatch_if_needed(
-                            title_folder_abs,
-                            res.matched_title,
-                            res.tmdb_id,
-                            dry_run=False,
-                            imdb_id=res.imdb_id,
-                        )
                     if cat.arr_type in ("radarr", "sonarr") and res.tmdb_id and self.settings.integration_enabled(cat.arr_type):
                         tvdb_id = await tmdb.fetch_tvdb_id(res.tmdb_id) if cat.arr_type == "sonarr" else None
                         await arr.register_if_applicable(

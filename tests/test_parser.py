@@ -431,6 +431,34 @@ class TestParser(unittest.TestCase):
             self.assertTrue(ArrClient.should_register(cat, ["JP", "US"]))
             self.assertFalse(ArrClient.should_register(cat, ["JP"]))
 
+            # Incomplete metadata flag set on DB backfill and cleared on full metadata refresh
+            from movarr.core.media_meta import is_meta_incomplete
+
+            backfill_dir = Path(td) / "Backfilled"
+            backfill_dir.mkdir()
+            record_folder_source(
+                backfill_dir,
+                source_name="Backfilled",
+                is_file=False,
+                move_backend="local",
+                title="Backfilled Show",
+                tmdb_id=12345,
+                incomplete=True,
+            )
+            self.assertTrue(is_meta_incomplete({"name": "Backfilled", "dst_path": str(backfill_dir)}, Path(td)))
+            record_folder_source(
+                backfill_dir,
+                source_name="Backfilled",
+                is_file=False,
+                move_backend="local",
+                title="Backfilled Show",
+                origin_country=["JP"],
+                original_language="ja",
+                tmdb_id=12345,
+                incomplete=False,
+            )
+            self.assertFalse(is_meta_incomplete({"name": "Backfilled", "dst_path": str(backfill_dir)}, Path(td)))
+
 
 if __name__ == "__main__":
     unittest.main()

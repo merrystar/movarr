@@ -3,6 +3,7 @@
 from .base import BaseJob, JobLogEntry, JobManager, JobProgress, JobRunContext
 from .import_existing import ImportExistingMediaJob
 from .process_existing import ProcessExistingInboxJob
+from .refresh_metadata import RefreshMetadataJob
 from .reorganize import ReorganizeMediaJob, iter_media_reorganize_targets
 from .scan_inbox import ScanInboxJob
 from .sync_arr import SyncArrJob
@@ -18,6 +19,7 @@ __all__ = [
     "JobProgress",
     "JobRunContext",
     "ProcessExistingInboxJob",
+    "RefreshMetadataJob",
     "ReorganizeMediaJob",
     "ScanInboxJob",
     "SyncArrJob",

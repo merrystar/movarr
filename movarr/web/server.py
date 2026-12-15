@@ -84,6 +84,7 @@ from ..core.i18n import normalize_ui_language
 from ..core.media_meta import (
     cleanup_meta_for_record,
     compute_expected_dst,
+    is_meta_incomplete,
     resolve_moved_item_category,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
@@ -941,18 +942,21 @@ def create_fastapi_app(
             exists_in_media = bool(dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()))
             needs_reorganize = False
             reorg_cat_id = ""
-            if st == "moved" and exists_in_media and item_action_handler:
-                owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
-                if owner_cat:
-                    needs_reorganize, _ = compute_expected_dst(
-                        rec,
-                        owner_cat,
-                        cfg.media_dir,
-                        tmdb_language=cfg.tmdb_language,
-                        home_country=settings.home_country,
-                    )
-                    if needs_reorganize:
-                        reorg_cat_id = owner_cat.id
+            incomplete_meta = False
+            if st == "moved" and exists_in_media:
+                incomplete_meta = is_meta_incomplete(rec, cfg.media_dir)
+                if item_action_handler:
+                    owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
+                    if owner_cat:
+                        needs_reorganize, _ = compute_expected_dst(
+                            rec,
+                            owner_cat,
+                            cfg.media_dir,
+                            tmdb_language=cfg.tmdb_language,
+                            home_country=settings.home_country,
+                        )
+                        if needs_reorganize:
+                            reorg_cat_id = owner_cat.id
             items.append({
                 "id": rec["id"],
                 "name": real_name,
@@ -974,6 +978,7 @@ def create_fastapi_app(
                 ),
                 "needs_reorganize": needs_reorganize,
                 "reorganize_category_id": reorg_cat_id,
+                "incomplete_meta": incomplete_meta,
             })
         return {
             "counts": counts,

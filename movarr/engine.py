@@ -51,6 +51,7 @@ from .jobs import (
     ImportExistingMediaJob,
     JobManager,
     ProcessExistingInboxJob,
+    RefreshMetadataJob,
     ReorganizeMediaJob,
     ScanInboxJob,
     SyncArrJob,
@@ -107,6 +108,7 @@ class MovarrEngine:
             )
         )
         self.jobs.register(ImportExistingMediaJob(self.cfg, self.settings, self.state))
+        self.jobs.register(RefreshMetadataJob(self.cfg, self.settings, self.state))
         self.jobs.register(ReorganizeMediaJob(self.cfg, self.settings, move_lock=self._move_lock, state=self.state))
         self.jobs.register(SyncPlexJob(self.cfg, self.settings))
         self.jobs.register(SyncArrJob(self.cfg, self.settings, self.state))

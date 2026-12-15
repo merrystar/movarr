@@ -20,7 +20,6 @@ class SyncPlexmatchJob(BaseJob):
 
     supports_dry_run = True
     option_flags = [
-        {"key": "ignore_cached_meta", "label": "Re-fetch metadata (ignore existing classification)", "default": False},
         {"key": "overwrite", "label": "Overwrite existing .plexmatch files", "default": False},
     ]
 
@@ -40,8 +39,8 @@ class SyncPlexmatchJob(BaseJob):
     @property
     def description(self) -> str:
         return (
-            "Scan DB-tracked media folders in categories with .plexmatch enabled and generate "
-            "missing .plexmatch files from existing classification or metadata matches."
+            "Scan DB-tracked media folders in categories with .plexmatch enabled and generate or "
+            "update .plexmatch files from existing .movarr.json / DB metadata."
         )
 
     def _collect_tracked_targets(self) -> list[tuple[Path, Path, dict[str, Any]]]:

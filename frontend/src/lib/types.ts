@@ -179,6 +179,7 @@ export interface TrackedItem {
   can_classify: boolean;
   needs_reorganize?: boolean;
   reorganize_category_id?: string;
+  incomplete_meta?: boolean;
 }
 
 export interface DownloadBackendInfo {

@@ -236,6 +236,7 @@ class SyncRepairJob(BaseJob):
                             move_backend=self.cfg.move_backend,
                             title=str(rec.get("matched_title") or ""),
                             tmdb_id=rec.get("tmdb_id"),
+                            incomplete=True,
                         )
                     backfilled_meta += 1
                     ctx.inc_metric("backfilled_meta")
@@ -266,6 +267,7 @@ class SyncRepairJob(BaseJob):
                             move_backend=self.cfg.move_backend,
                             title=str(rec.get("matched_title") or ""),
                             tmdb_id=rec.get("tmdb_id"),
+                            incomplete=True,
                         )
                     backfilled_meta += 1
                     ctx.inc_metric("backfilled_meta")

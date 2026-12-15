@@ -44,7 +44,7 @@
     pageSize: number;
   }
 
-  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped']);
+  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped', 'incomplete_meta']);
   const VALID_SORT_KEYS = new Set<SortKey>(['name', 'destination', 'status', 'updated']);
   const VALID_PAGE_SIZES = new Set([25, 50, 100, 200]);
 
@@ -153,13 +153,14 @@
     }
   });
 
-  // Match the exact order of statCards: moved, ignored, skipped, all (+ existing_skipped)
+  // Match the exact order of statCards: moved, ignored, skipped, all (+ existing_skipped, incomplete_meta)
   const historyStatusOptions: SelectOption[] = [
     { value: 'moved', label: m.stat_moved() },
     { value: 'ignored', label: m.stat_ignored() },
     { value: 'skipped', label: m.stat_skipped() },
     { value: 'all', label: m.stat_all_history() },
     { value: 'existing_skipped', label: m.history_filter_existing() },
+    { value: 'incomplete_meta', label: m.history_filter_incomplete_meta() },
   ];
 
   const pageSizeOptions: SelectOption[] = [
@@ -191,7 +192,11 @@
         if (it.status !== 'pending') return false;
       } else {
         if (it.status === 'pending') return false;
-        if (statusFilter !== 'all' && it.status !== statusFilter) return false;
+        if (statusFilter === 'incomplete_meta') {
+          if (!it.incomplete_meta) return false;
+        } else if (statusFilter !== 'all' && it.status !== statusFilter) {
+          return false;
+        }
       }
       if (q) {
         const hay = `${it.name} ${it.category} ${it.matched_title} ${it.reason}`.toLowerCase();
@@ -813,9 +818,16 @@
                 <Chip variant="code" shape="tag" class="whitespace-nowrap">{dest}</Chip>
               </td>
               <td class="whitespace-nowrap px-3 py-3 align-top">
-                <span class={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeCls}`}>
-                  {badgeLbl}
-                </span>
+                <div class="flex flex-col items-start gap-1">
+                  <span class={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeCls}`}>
+                    {badgeLbl}
+                  </span>
+                  {#if it.incomplete_meta}
+                    <span class="inline-block whitespace-nowrap rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
+                      {m.badge_incomplete_meta()}
+                    </span>
+                  {/if}
+                </div>
               </td>
               <td class="px-3 py-3 align-top">
                 <div class="flex flex-wrap items-center gap-1.5">

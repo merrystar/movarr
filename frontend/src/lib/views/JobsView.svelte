@@ -108,6 +108,7 @@
       case 'scan_inbox': return m.job_name_scan_inbox();
       case 'process_existing_inbox': return m.job_name_process_existing_inbox();
       case 'import_existing_media': return m.job_name_import_existing_media();
+      case 'refresh_metadata': return m.job_name_refresh_metadata();
       case 'reorganize_media': return m.job_name_reorganize_media();
       case 'sync_plex': return m.job_name_sync_plex();
       case 'sync_plexmatch': return m.job_name_sync_plexmatch();
@@ -122,6 +123,7 @@
       case 'scan_inbox': return m.job_desc_scan_inbox();
       case 'process_existing_inbox': return m.job_desc_process_existing_inbox();
       case 'import_existing_media': return m.job_desc_import_existing_media();
+      case 'refresh_metadata': return m.job_desc_refresh_metadata();
       case 'reorganize_media': return m.job_desc_reorganize_media();
       case 'sync_plex': return m.job_desc_sync_plex();
       case 'sync_plexmatch': return m.job_desc_sync_plexmatch();
@@ -143,6 +145,7 @@
   }
 
   function formatJobOptionLabel(opt: { key: string; label: string }): string {
+    if (opt.key === 'incomplete_only') return m.job_opt_incomplete_only();
     if (opt.key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta();
     if (opt.key === 'overwrite') return m.job_opt_overwrite();
     if (opt.key === 'full_sync') return m.job_opt_full_sync();
@@ -151,6 +154,7 @@
   }
 
   function formatJobOptionTooltip(key: string): string {
+    if (key === 'incomplete_only') return m.job_opt_incomplete_only_tip();
     if (key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta_tip();
     if (key === 'overwrite') return m.job_opt_overwrite_tip();
     if (key === 'full_sync') return m.job_opt_full_sync_tip();

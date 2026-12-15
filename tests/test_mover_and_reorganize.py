@@ -514,7 +514,7 @@ class TestMoverAndReorganize(unittest.TestCase):
             # Verify folder moved to 2-level path AND renamed with new template!
             new_dune_dir = media / "Movies" / "United States" / "2024" / "Dune - Part Two (2024) {tmdb-693134}"
             self.assertTrue((new_dune_dir / "dune.mkv").is_file())
-            self.assertTrue((new_dune_dir / ".plexmatch").is_file())
+            self.assertFalse((new_dune_dir / ".plexmatch").is_file())
             self.assertFalse(old_movie_dir.exists())
 
             # Verify loose file moved to 2-level path AND wrapped in new template folder!
