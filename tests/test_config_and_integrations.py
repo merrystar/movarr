@@ -1,0 +1,502 @@
+"""Unit tests: TestConfigAndIntegrations."""
+
+from __future__ import annotations
+
+from tests._helpers import *  # noqa: F401,F403
+from tests._helpers import _make_cfg
+
+
+class TestConfigAndIntegrations(unittest.TestCase):
+    def test_settings_store_dynamic_categories(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "settings.json"
+            store = SettingsStore(sp)
+            self.assertFalse(store.configured)
+            self.assertIsNotNone(store.get_category("Movies"))
+            self.assertIsNotNone(store.get_category("Others"))
+
+            payload = dict(store.data)
+            payload["categories"] = list(payload["categories"]) + [
+                {
+                    "id": "",
+                    "name": "Documentaries",
+                    "emoji": "🎥",
+                    "folder": "Docs",
+                    "tmdb_rule": "none",
+                    "use_country_folder": False,
+                    "auto_move": True,
+                    "ai_criteria": "Documentary films or series.",
+                }
+            ]
+            store.update(payload)
+            self.assertTrue(store.configured)
+            doc_cat = store.get_category("Documentaries")
+            self.assertIsNotNone(doc_cat)
+            assert doc_cat is not None
+            self.assertEqual(len(doc_cat.id), 8)  # Auto-generated short GUID
+
+            # Verify Gemini payload dynamically includes the custom category name and maps back to GUID
+            g_payload = GeminiClassifier.build_decisions_payload(
+                "gemini-decision-1", store, "Planet Earth.mkv", 1, "none"
+            )
+            self.assertIn("Documentaries", g_payload["questions"]["category"]["criteria"])
+            _, key_to_id = build_category_choice_map(store)
+            parsed = GeminiClassifier.parse_decisions_response(
+                {
+                    "answers": {
+                        "category": {"choice": "Documentaries", "confidence": 0.91},
+                        "is_adult": {"noul": 0.01},
+                        "country": {"choice": "United Kingdom", "confidence": 0.88},
+                    }
+                },
+                country_format="english_name",
+                key_to_id=key_to_id,
+            )
+            self.assertIsNotNone(parsed)
+            assert parsed is not None
+            self.assertEqual(parsed["category"], doc_cat.id)
+            self.assertEqual(parsed["country"], "United Kingdom")
+
+    def test_log_broadcaster_buffer_and_fanout(self) -> None:
+        import logging
+
+        broadcaster = LogBroadcaster(maxlen=5)
+        rec = logging.LogRecord("movarr", logging.INFO, __file__, 1, "Hello %s", ("Movarr",), None)
+        broadcaster.emit(rec)
+        snap = broadcaster.snapshot()
+        self.assertEqual(len(snap), 1)
+        self.assertEqual(snap[0]["message"], "Hello Movarr")
+        self.assertEqual(snap[0]["level"], "INFO")
+
+    def test_secret_store_and_openai_decisions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            cfg.gemini_api_key = "env-secret-123456"
+            sec_path = Path(td) / "secrets.json"
+            store = SecretStore(sec_path, cfg)
+
+            # Env key is returned with source="env" for password-masked display & eye reveal
+            summary = {s["key"]: s for s in store.masked_summary()}
+            self.assertEqual(summary["gemini_api_key"]["source"], "env")
+            self.assertEqual(summary["gemini_api_key"]["value"], "env-secret-123456")
+
+            # Update via WebUI -> applied to Config and persisted with 0600
+            store.update({"ai_api_key": "sk-proj-abcdef9999"})
+            self.assertEqual(cfg.ai_api_key, "sk-proj-abcdef9999")
+            self.assertEqual(os.stat(sec_path).st_mode & 0o777, 0o600)
+
+            # Clear WebUI override -> reverts to empty env default
+            store.update({}, clear_fields=["ai_api_key"])
+            self.assertEqual(cfg.ai_api_key, "")
+
+            # OpenAI Decisions payload & response parsing (2-question schema: category + country)
+            settings = SettingsStore(cfg.settings_file)
+            oad_payload = OpenAIDecisionsProvider.build_payload("gpt-6-luna", settings, "Matrix.mkv", 1, "none")
+            self.assertEqual(oad_payload["model"], "gpt-6-luna")
+            self.assertEqual([q["id"] for q in oad_payload["questions"]], ["category", "country"])
+            self.assertNotIn("torrent", oad_payload["input"].lower())
+            _, key_to_id = build_category_choice_map(settings)
+            oad_res = OpenAIDecisionsProvider.parse_response(
+                {
+                    "answers": [
+                        {"id": "category", "choice": "Movies", "confidence": 0.96},
+                        {"id": "country", "choice": "United States", "confidence": 0.95},
+                    ]
+                },
+                country_format="english_name",
+                key_to_id=key_to_id,
+            )
+            self.assertIsNotNone(oad_res)
+            assert oad_res is not None
+            self.assertEqual(oad_res["category"], "c0000001")
+            self.assertEqual(oad_res["country"], "United States")
+
+    def test_arr_country_filter_and_service_path_mapping(self) -> None:
+        cat = CategoryRule(
+            id="c0000001", name="Movies", emoji="🎬", folder="Movies",
+            arr_type="radarr", arr_countries=["United States", "United Kingdom"],
+        )
+        self.assertTrue(ArrClient.should_register(cat, "United States"))
+        self.assertTrue(ArrClient.should_register(cat, "United Kingdom"))
+        self.assertFalse(ArrClient.should_register(cat, "Japan"))
+        self.assertFalse(ArrClient.should_register(cat, None))
+        self.assertEqual(
+            map_to_service_path(Path("/mnt/Media"), "/media", "Movies/United States/Top Gun"),
+            "/media/Movies/United States/Top Gun",
+        )
+
+    def test_state_plexmatch_sidecars_and_empty_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # SQLite StateStore + moved history preserved on prune
+            st_path = d / "movarr.db"
+            store = StateStore(st_path)
+            self.assertFalse(store.initialized)
+            store.initialized = True
+            self.assertTrue(store.initialized)
+            self.assertTrue(st_path.is_file())
+            store.set("legacy.mkv", status="moved", category="Movies")
+            self.assertIsNotNone(store.get("legacy.mkv"))
+
+            store.set("a.mkv", status="ignored")
+            store.set("b.mkv", status="pending")
+            self.assertEqual(store.prune_missing(set()), [])
+            pruned = store.prune_missing({"a.mkv"})
+            self.assertEqual([x["name"] for x in pruned], ["b.mkv"])
+            # Moved history must never be pruned
+            self.assertIsNotNone(store.get("legacy.mkv"))
+            self.assertEqual(store.counts()["moved"], 1)
+
+            # .plexmatch + sidecars + empty dir
+            show = d / "Cowboy Bebop"
+            show.mkdir()
+            self.assertTrue(write_plexmatch_if_needed(show, "Cowboy Bebop", 30991))
+            self.assertFalse(write_plexmatch_if_needed(show, "Cowboy Bebop", 30991))
+
+            vid = d / "Movie.mkv"
+            vid.write_bytes(b"0")
+            (d / "Movie.ko.srt").write_bytes(b"0")
+            self.assertEqual([p.name for p in find_sidecar_subtitles(vid)], ["Movie.ko.srt"])
+
+            empty_d = d / "en-US"
+            empty_d.mkdir()
+            (empty_d / ".DS_Store").write_bytes(b"0")
+            self.assertTrue(is_effectively_empty_dir(empty_d))
+
+    def test_bespoke_notification_builders(self) -> None:
+        # Bark
+        bark = NotificationProviderRule.from_dict({
+            "type": "bark",
+            "name": "iPhone",
+            "config": {"server_url": "https://api.day.app", "device_key": "DEVKEY", "group": "Movarr"},
+        })
+        url, _, body = NotificationManager.build_request(bark, "Moved", "File.mkv", click_url="http://movarr.local:8787")
+        self.assertEqual(url, "https://api.day.app/push")
+        assert isinstance(body, dict)
+        self.assertEqual(body["device_key"], "DEVKEY")
+        self.assertEqual(body["url"], "http://movarr.local:8787")
+
+        # Discord Webhook
+        dc = NotificationProviderRule.from_dict({
+            "type": "discord_webhook",
+            "name": "Discord",
+            "config": {"webhook_url": "https://discord.com/api/webhooks/1/tok"},
+        })
+        url, _, body = NotificationManager.build_request(dc, "Pending", "Test.mkv", event="pending")
+        self.assertEqual(url, "https://discord.com/api/webhooks/1/tok")
+        assert isinstance(body, dict)
+        self.assertEqual(body["embeds"][0]["title"], "Pending")
+
+        # Telegram
+        tg = NotificationProviderRule.from_dict({
+            "type": "telegram",
+            "name": "TG",
+            "config": {"bot_token": "123:abc", "chat_id": "999"},
+        })
+        url, _, body = NotificationManager.build_request(tg, "Moved", "Show.mkv")
+        self.assertIn("/bot123:abc/sendMessage", url)
+        assert isinstance(body, dict)
+        self.assertEqual(body["chat_id"], "999")
+
+        # ntfy
+        nt = NotificationProviderRule.from_dict({
+            "type": "ntfy",
+            "name": "ntfy",
+            "config": {"server_url": "https://ntfy.sh", "topic": "movarr-test", "token": "tk_1"},
+        })
+        url, headers, body = NotificationManager.build_request(nt, "이동 완료", "Body", click_url="http://movarr.local")
+        self.assertEqual(url, "https://ntfy.sh")
+        self.assertEqual(headers["Authorization"], "Bearer tk_1")
+        self.assertEqual(body["topic"], "movarr-test")
+        self.assertEqual(body["title"], "이동 완료")
+        self.assertEqual(body["message"], "Body")
+        self.assertEqual(body["actions"][0]["label"], "Open Movarr")
+
+        # Gotify / Pushover / Slack
+        for ptype, cfg_map in (
+            ("gotify", {"server_url": "https://g.local", "app_token": "tok", "priority": 7}),
+            ("pushover", {"user_key": "u1", "app_token": "a1"}),
+            ("slack", {"webhook_url": "https://hooks.slack.com/services/a/b/c"}),
+        ):
+            rule = NotificationProviderRule.from_dict({"type": ptype, "name": ptype, "config": cfg_map})
+            u, _, b = NotificationManager.build_request(rule, "T", "B")
+            self.assertTrue(u.startswith("https://"))
+            self.assertIsInstance(b, dict)
+
+        # Interactive bot hub: ntfy actions & enablement flags
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            cfg.telegram_bot_token = "tg-tok"
+            settings = SettingsStore(cfg.settings_file)
+            payload = dict(settings.data)
+            payload["interactive_bots"]["telegram"] = {"enabled": True, "chat_id": "12345"}
+            payload["interactive_bots"]["ntfy"] = {"enabled": True, "server_url": "https://ntfy.sh", "topic": "mv"}
+            settings.update(payload)
+
+            async def _noop(iid: str, act: str, cid: str) -> tuple[bool, str]:
+                return True, "ok"
+
+            hub = InteractiveBotHub(cfg, settings, StateStore(cfg.db_file), None, _noop)  # type: ignore[arg-type]
+            self.assertTrue(hub.telegram.enabled)
+            self.assertFalse(hub.slack.enabled)
+            self.assertTrue(hub.ntfy.enabled)
+            actions = hub.ntfy.build_prompt_actions("abc123", "c0000001")
+            self.assertEqual(len(actions), 3)
+            self.assertIn("/api/items/abc123/action", actions[0]["url"])
+
+    def test_sync_plex_libraries_hierarchy_transitions_and_edge_cases(self) -> None:
+        import urllib.parse
+        from movarr.core.config import Config, SettingsStore
+        from movarr.integrations.clients import sync_plex_locations
+
+        class _FakeResp:
+            def __init__(self, status: int = 200, text: str = "") -> None:
+                self.status = status
+                self._text = text
+
+            async def __aenter__(self) -> "_FakeResp":
+                return self
+
+            async def __aexit__(self, *args) -> None:
+                return None
+
+            async def text(self) -> str:
+                return self._text
+
+        class _FakePlexSession:
+            def __init__(self, sections: list[dict]) -> None:
+                self.sections = sections
+                self.puts: list[tuple[str, list[str]]] = []
+                self.refreshes: list[str] = []
+
+            def _render_sections_xml(self) -> str:
+                dirs = []
+                for s in self.sections:
+                    locs = "".join(f'<Location path="{p}"/>' for p in s["locations"])
+                    dirs.append(
+                        f'<Directory key="{s["key"]}" type="{s["type"]}" title="{s["title"]}" '
+                        f'agent="tv.plex.agents.series" scanner="Plex TV Series" language="en-US">'
+                        f"{locs}</Directory>"
+                    )
+                return f"<MediaContainer>{''.join(dirs)}</MediaContainer>"
+
+            def get(self, url: str, **kwargs) -> _FakeResp:
+                if url.endswith("/library/sections"):
+                    return _FakeResp(200, self._render_sections_xml())
+                if "/refresh" in url:
+                    self.refreshes.append(url)
+                    return _FakeResp(200, "")
+                return _FakeResp(404, "")
+
+            def put(self, url: str, **kwargs) -> _FakeResp:
+                parsed = urllib.parse.urlparse(url)
+                sec_key = parsed.path.rstrip("/").split("/")[-1]
+                locs = urllib.parse.parse_qs(parsed.query).get("location", [])
+                self.puts.append((sec_key, locs))
+                for s in self.sections:
+                    if s["key"] == sec_key:
+                        s["locations"] = list(locs)
+                return _FakeResp(200, "")
+
+        def _make_cfg(base: Path) -> Config:
+            return Config(
+                torrent_dir=base / "inbox",
+                media_dir=base / "media",
+                db_file=base / "movarr.db",
+                settings_file=base / "settings.json",
+                move_backend="local",
+                move_ssh_host="",
+                move_ssh_user="",
+                move_ssh_port=22,
+                move_ssh_key="",
+                remote_torrent_root="",
+                remote_media_root="",
+                discord_bot_token="",
+                discord_channel_id=0,
+                tmdb_api_key="",
+                tmdb_read_token="",
+                tmdb_language="en-US",
+                gemini_api_key="",
+                gemini_model="",
+                transmission_url="",
+                transmission_user="",
+                transmission_pass="",
+                plex_url="http://plex.local:32400",
+                plex_token="test-token",
+                plex_media_root="/plex",
+                radarr_url="",
+                radarr_api_key="",
+                radarr_media_root="",
+                sonarr_url="",
+                sonarr_api_key="",
+                sonarr_media_root="",
+                web_ui_enabled=False,
+                web_ui_host="127.0.0.1",
+                web_ui_port=8787,
+                web_ui_public_url="",
+            )
+
+        def _make_settings(base: Path, folder_template: str, *, tv_sync_enabled: bool = True, sec_key: str = "2") -> SettingsStore:
+            st = SettingsStore(base / "settings.json")
+            st.data["categories"] = [
+                {
+                    "id": "cat_tv",
+                    "name": "TV Shows",
+                    "emoji": "📺",
+                    "folder": folder_template,
+                    "write_plexmatch": True,
+                }
+            ]
+            st.data["integrations"]["plex"]["enabled"] = True
+            st.data["integrations"]["plex"]["tv_sync_enabled"] = tv_sync_enabled
+            st.data["integrations"]["plex"]["tv_sync_mappings"] = [
+                {"category_id": "cat_tv", "section_key": sec_key, "section_title": "TV Shows"}
+            ]
+            return st
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            media = base / "media"
+            cfg = _make_cfg(base)
+
+            # Build 2-level tree + empty ghost bucket + leftover 0-level show with .plexmatch
+            for rel_file in (
+                "TV Shows/Japan/2024/Frieren/ep01.mkv",
+                "TV Shows/Japan/2025/Dandadan/ep01.mkv",
+                "TV Shows/United States/2023/The Last of Us/ep01.mkv",
+                "TV Shows/Korea/2022/.DS_Store",
+                "TV Shows/OldShow/.plexmatch",
+                "TV Shows/OldShow/Season 1/ep01.mkv",
+            ):
+                p = media / rel_file
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x", encoding="utf-8")
+
+            # Case 1: 0-level -> 2-level expansion (ignores empty Korea/2022 and OldShow/Season 1)
+            plex = _FakePlexSession([{"key": "2", "type": "show", "title": "TV Shows", "locations": ["/plex/TV Shows"]}])
+            st = _make_settings(base, "TV Shows/{country}/{year}")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(
+                sorted(plex.puts[0][1]),
+                ["/plex/TV Shows/Japan/2024", "/plex/TV Shows/Japan/2025", "/plex/TV Shows/United States/2023"],
+            )
+            self.assertEqual(len(plex.refreshes), 1)
+
+            # Case 2: No-op when already in sync (no redundant PUT or refresh)
+            plex.puts.clear()
+            plex.refreshes.clear()
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(plex.puts, [])
+            self.assertEqual(plex.refreshes, [])
+
+            # Case 3: 2-level -> 1-level collapse (ignores empty Korea/ tree with only .DS_Store)
+            st = _make_settings(base, "TV Shows/{country}")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(sorted(plex.puts[0][1]), ["/plex/TV Shows/Japan", "/plex/TV Shows/United States"])
+
+            # Case 4: 1-level -> 0-level collapse (back to category root)
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(plex.puts[0][1], ["/plex/TV Shows"])
+
+            # Case 5: 0-level -> 1-level expansion
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows/{country}")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(sorted(plex.puts[0][1]), ["/plex/TV Shows/Japan", "/plex/TV Shows/United States"])
+
+            # Case 6: 1-level -> 2-level expansion
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows/{country}/{year}")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(
+                sorted(plex.puts[0][1]),
+                ["/plex/TV Shows/Japan/2024", "/plex/TV Shows/Japan/2025", "/plex/TV Shows/United States/2023"],
+            )
+
+            # Case 7: 2-level -> 0-level direct collapse (skips 1-level)
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertEqual(plex.puts[0][1], ["/plex/TV Shows"])
+
+            # Case 8: 3-level <-> 1-level <-> 0-level round-trip
+            p3 = media / "TV Shows/Foreign/Japan/2024/Frieren/ep01.mkv"
+            p3.parent.mkdir(parents=True, exist_ok=True)
+            p3.write_text("x", encoding="utf-8")
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows/{region}/{country}/{year}")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(len(plex.puts), 1)
+            self.assertIn("/plex/TV Shows/Foreign/Japan/2024", plex.puts[0][1])
+
+            plex.puts.clear()
+            st = _make_settings(base, "TV Shows")
+            asyncio.run(sync_plex_locations(cfg, st, plex))
+            self.assertEqual(plex.puts[0][1], ["/plex/TV Shows"])
+
+            # Case 9: Safety guards (empty desired target / tv_sync_enabled=False / movie section)
+            empty_cat_dir = media / "EmptyTV"
+            empty_cat_dir.mkdir(parents=True, exist_ok=True)
+            plex_guard = _FakePlexSession([
+                {"key": "2", "type": "show", "title": "EmptyTV", "locations": ["/plex/EmptyTV"]},
+                {"key": "1", "type": "movie", "title": "Movies", "locations": ["/plex/Movies"]},
+            ])
+            st_empty = _make_settings(base, "EmptyTV/{country}/{year}", sec_key="2")
+            asyncio.run(sync_plex_locations(cfg, st_empty, plex_guard))
+            self.assertEqual(plex_guard.puts, [])  # Never wipe existing Plex locations when desired is empty
+
+            st_off = _make_settings(base, "TV Shows/{country}", tv_sync_enabled=False, sec_key="2")
+            asyncio.run(sync_plex_locations(cfg, st_off, plex_guard))
+            self.assertEqual(plex_guard.puts, [])  # Respects tv_sync_enabled=False
+
+            st_movie = _make_settings(base, "TV Shows/{country}", sec_key="1")
+            asyncio.run(sync_plex_locations(cfg, st_movie, plex_guard))
+            self.assertEqual(plex_guard.puts, [])  # Never overwrites type="movie" sections
+
+    def test_ntfy_hmac_action_token_scoping_and_password_invalidation(self) -> None:
+        from movarr.bots.ntfy import NtfyInteractiveBot
+        from movarr.core.auth import ACTION_TOKEN_HEADER, AuthStore
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cfg = _make_cfg(td)
+            cfg.web_ui_public_url = "https://movarr.example.com"
+            st = SettingsStore(cfg.settings_file)
+            state = StateStore(d / "movarr.db")
+            auth = AuthStore(state)
+            auth.complete_setup("admin", "InitialPass123!")
+
+            bot = NtfyInteractiveBot(cfg, st, None, state=state)  # type: ignore[arg-type]
+            actions = bot.build_prompt_actions("abc12345", "c0000001")
+            self.assertEqual(len(actions), 3)
+
+            first_hdr = actions[0]["headers"].get(ACTION_TOKEN_HEADER, "")
+            self.assertTrue(first_hdr)
+            # Valid for exact (item_id, action, category_id)
+            self.assertTrue(auth.verify_action_token(first_hdr, "abc12345", "move", "c0000001"))
+            # Rejected if tampered with different item_id, action, or category_id
+            self.assertFalse(auth.verify_action_token(first_hdr, "other999", "move", "c0000001"))
+            self.assertFalse(auth.verify_action_token(first_hdr, "abc12345", "ignore", "c0000001"))
+            self.assertFalse(auth.verify_action_token(first_hdr, "abc12345", "move", "c0000002"))
+
+            # Ignore button has its own distinct valid token
+            ign_hdr = actions[2]["headers"].get(ACTION_TOKEN_HEADER, "")
+            self.assertNotEqual(first_hdr, ign_hdr)
+            self.assertTrue(auth.verify_action_token(ign_hdr, "abc12345", "ignore", ""))
+
+            # Changing password immediately invalidates previously issued ntfy action tokens
+            auth.update_credentials("InitialPass123!", new_password="ChangedPass456!")
+            self.assertFalse(auth.verify_action_token(first_hdr, "abc12345", "move", "c0000001"))
+            self.assertFalse(auth.verify_action_token(ign_hdr, "abc12345", "ignore", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

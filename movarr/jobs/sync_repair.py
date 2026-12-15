@@ -1,0 +1,545 @@
+"""SyncRepairJob: repair broken relative symlinks, backfill .movarr.json, and re-sync/restore movarr.db."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+
+from ..core.config import Config, SettingsStore
+from ..core.media_meta import (
+    MOVARR_META_FILENAME,
+    cleanup_meta_for_record,
+    pop_loose_file_meta,
+    read_meta,
+    record_folder_source,
+    record_loose_file_meta,
+)
+from ..core.mover import _create_relative_symlink
+from ..core.state import StateStore
+from .base import BaseJob, JobRunContext
+from .reorganize import resolve_category_scan_roots
+
+
+def _resolve_broken_symlink_inbox_target(
+    link_path: Path,
+    inbox_dir: Path,
+    *,
+    folder_root: Path | None = None,
+    sources: list[dict[str, Any]] | None = None,
+) -> Path | None:
+    """Resolve the original file in INBOX_DIR for a broken relative symlink."""
+    # Case 1: Match against .movarr.json folder sources when available
+    if folder_root is not None and sources:
+        rel_in_folder = link_path.relative_to(folder_root)
+        for src in sources:
+            if not isinstance(src, dict) or not src.get("name"):
+                continue
+            src_name = str(src["name"])
+            is_file = bool(src.get("is_file", False))
+            if is_file:
+                sidecars = src.get("sidecars") if isinstance(src.get("sidecars"), list) else []
+                if link_path.name == src_name or link_path.name in sidecars:
+                    cand = inbox_dir / link_path.name
+                    if cand.exists():
+                        return cand
+            else:
+                cand = inbox_dir / src_name / rel_in_folder
+                if cand.exists():
+                    return cand
+
+    # Case 2: Direct filename match in INBOX_DIR (loose unwrapped single file)
+    direct = inbox_dir / link_path.name
+    if direct.exists():
+        return direct
+
+    # Case 3: Strip leading '../' segments from raw relative symlink target and match under INBOX_DIR
+    try:
+        raw = os.readlink(link_path)
+    except OSError:
+        return None
+    if os.path.isabs(raw):
+        return None
+    parts = [p for p in Path(raw).parts if p not in ("..", ".")]
+    inbox_name = inbox_dir.name
+    for idx in range(len(parts)):
+        # Sub-case 3a: Drop matching inbox folder name prefix (e.g. 'Torrent/Show/ep.mkv' -> 'Show/ep.mkv')
+        if parts[idx] == inbox_name and idx + 1 < len(parts):
+            cand = inbox_dir.joinpath(*parts[idx + 1 :])
+            if cand.exists():
+                return cand
+        cand = inbox_dir.joinpath(*parts[idx:])
+        if cand.exists():
+            return cand
+    return None
+
+
+def _scan_category_roots(
+    media_dir: Path,
+    scan_roots: list[Path],
+) -> tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Path, dict[str, Any]]], dict[str, list[Path]], list[Path]]:
+    """Scan configured category roots off the event loop (safe for large NFS mounts)."""
+    folder_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
+    bucket_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
+    loose_file_index: dict[str, list[Path]] = {}
+    all_symlinks: list[Path] = []
+    visited_dirs: set[Path] = set()
+
+    for root_dir in scan_roots:
+        if not root_dir.is_dir():
+            continue
+        for root, dirs, files in os.walk(root_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            rpath = Path(root)
+            if rpath in visited_dirs:
+                dirs[:] = []
+                continue
+            visited_dirs.add(rpath)
+
+            meta = read_meta(rpath) if MOVARR_META_FILENAME in files else None
+            has_sources = bool(meta and isinstance(meta.get("sources"), list) and meta["sources"])
+            has_files_map = bool(meta and isinstance(meta.get("files"), dict) and meta["files"])
+            if has_sources and meta is not None:
+                folder_meta_dirs.append((rpath, meta))
+            if has_files_map and meta is not None:
+                bucket_meta_dirs.append((rpath, meta))
+
+            for fn in files:
+                if fn.startswith("."):
+                    continue
+                fp = rpath / fn
+                if fp.is_symlink():
+                    all_symlinks.append(fp)
+                if not has_sources:
+                    loose_file_index.setdefault(fn, []).append(fp)
+
+    return folder_meta_dirs, bucket_meta_dirs, loose_file_index, all_symlinks
+
+
+class SyncRepairJob(BaseJob):
+    """Backfill .movarr.json, repair broken relative symlinks after manual moves, and re-sync/restore DB state."""
+
+    supports_dry_run = True
+    option_flags = [
+        {"key": "full_sync", "label": "Full Sync (refresh all DB & .movarr.json records)", "default": False},
+        {"key": "prune_missing", "label": "Prune history records missing from disk", "default": False},
+    ]
+
+    def __init__(self, cfg: Config, settings: SettingsStore, state: StateStore) -> None:
+        self.cfg = cfg
+        self.settings = settings
+        self.state = state
+
+    @property
+    def id(self) -> str:
+        return "sync_repair"
+
+    @property
+    def name(self) -> str:
+        return "Sync & Repair Media"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Scan configured category folders to backfill missing .movarr.json & dst_path records, "
+            "repair broken relative symlinks after manual moves, and re-sync or restore movarr.db history."
+        )
+
+    def _category_scan_roots(self) -> list[Path]:
+        roots: list[Path] = []
+        seen: set[Path] = set()
+        for cat in self.settings.categories:
+            for root_dir, _, _ in resolve_category_scan_roots(self.cfg.media_dir, cat, self.settings.categories):
+                if root_dir in seen or not root_dir.is_dir():
+                    continue
+                seen.add(root_dir)
+                roots.append(root_dir)
+        return roots
+
+    async def run(
+        self,
+        ctx: JobRunContext,
+        *,
+        dry_run: bool = False,
+        options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self.settings.reload_if_changed()
+        self.settings.apply_runtime_overrides(self.cfg)
+        self.state.reload_if_changed()
+        full_sync = bool((options or {}).get("full_sync", False))
+        prune_missing = bool((options or {}).get("prune_missing", False))
+
+        media_dir = self.cfg.media_dir
+        inbox_dir = self.cfg.torrent_dir
+        if not media_dir.is_dir():
+            ctx.log("WARNING", f"MEDIA_DIR does not exist: {media_dir}")
+            return {"repaired_links": 0, "orphaned_links": 0, "synced_records": 0, "backfilled_meta": 0}
+
+        repaired_links = 0
+        orphaned_links = 0
+        synced_records = 0
+        backfilled_meta = 0
+        migrated_meta = 0
+        pruned_meta = 0
+        pruned_records = 0
+        confirmed_present_names: set[str] = set()
+        actions_log: list[dict[str, str]] = []
+
+        # Pass 0: Repair missing dst_path in legacy DB records & backfill missing .movarr.json for moved items
+        moved_rows = self.state.list_items(status="moved")
+        ctx.set_progress(0, len(moved_rows), stage="Backfilling DB & .movarr.json", detail="")
+        for idx, rec in enumerate(moved_rows, start=1):
+            name = str(rec.get("name") or "")
+            cat_rel = str(rec.get("category") or "").strip("/")
+            dst_raw = str(rec.get("dst_path") or "").strip()
+            if not name:
+                continue
+
+            resolved_path: Path | None = None
+            if dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()):
+                resolved_path = Path(dst_raw)
+            elif cat_rel:
+                cand = media_dir / cat_rel / name
+                if cand.exists() or cand.is_symlink():
+                    resolved_path = cand
+
+            if resolved_path is None:
+                continue
+            confirmed_present_names.add(name)
+
+            # Backfill missing dst_path on legacy DB rows (e.g. Friends moved before dst_path existed)
+            if dst_raw != str(resolved_path):
+                if not dry_run:
+                    self.state.set(name, status="moved", dst_path=str(resolved_path))
+                synced_records += 1
+                ctx.inc_metric("synced_records")
+                rel_p = resolved_path.relative_to(media_dir).as_posix() if media_dir in resolved_path.parents else str(resolved_path)
+                actions_log.append({"src": name, "dst": rel_p, "reason": "Repaired missing dst_path in DB"})
+                ctx.log("INFO", f"[{'PLAN' if dry_run else 'FIX-DST'}] {name} -> {resolved_path}")
+
+            # Backfill missing .movarr.json for existing moved folders / loose files
+            if resolved_path.is_dir():
+                meta = read_meta(resolved_path)
+                has_src = bool(
+                    meta
+                    and isinstance(meta.get("sources"), list)
+                    and any(isinstance(s, dict) and s.get("name") == name for s in meta["sources"])
+                )
+                if full_sync or not has_src:
+                    if not dry_run:
+                        record_folder_source(
+                            resolved_path,
+                            source_name=name,
+                            is_file=False,
+                            move_backend=self.cfg.move_backend,
+                            title=str(rec.get("matched_title") or ""),
+                            tmdb_id=rec.get("tmdb_id"),
+                        )
+                    backfilled_meta += 1
+                    ctx.inc_metric("backfilled_meta")
+                    actions_log.append({
+                        "src": name,
+                        "dst": str(resolved_path.relative_to(media_dir).as_posix()) if media_dir in resolved_path.parents else str(resolved_path),
+                        "reason": "Backfilled .movarr.json",
+                    })
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'META-BACKFILL'}] {resolved_path / MOVARR_META_FILENAME}")
+            else:
+                parent = resolved_path.parent
+                meta = read_meta(parent)
+                in_sources = bool(
+                    meta
+                    and isinstance(meta.get("sources"), list)
+                    and any(isinstance(s, dict) and s.get("name") == name for s in meta["sources"])
+                )
+                in_files = bool(
+                    meta
+                    and isinstance(meta.get("files"), dict)
+                    and resolved_path.name in meta["files"]
+                )
+                if full_sync or (not in_sources and not in_files):
+                    if not dry_run:
+                        record_loose_file_meta(
+                            parent,
+                            resolved_path.name,
+                            move_backend=self.cfg.move_backend,
+                            title=str(rec.get("matched_title") or ""),
+                            tmdb_id=rec.get("tmdb_id"),
+                        )
+                    backfilled_meta += 1
+                    ctx.inc_metric("backfilled_meta")
+                    actions_log.append({
+                        "src": name,
+                        "dst": str(resolved_path.relative_to(media_dir).as_posix()) if media_dir in resolved_path.parents else str(resolved_path),
+                        "reason": "Backfilled loose-file .movarr.json",
+                    })
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'META-BACKFILL'}] {parent / MOVARR_META_FILENAME} ({resolved_path.name})")
+
+            if idx % 20 == 0:
+                ctx.set_progress(idx, len(moved_rows), stage="Backfilling DB & .movarr.json", detail=name)
+                await asyncio.sleep(0)
+
+        # Scan configured category roots one-by-one in a worker thread with live per-root progress
+        scan_roots = self._category_scan_roots()
+        folder_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
+        bucket_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
+        loose_file_index: dict[str, list[Path]] = {}
+        all_symlinks: list[Path] = []
+        for root_idx, root_dir in enumerate(scan_roots, start=1):
+            rel_root = root_dir.relative_to(media_dir).as_posix()
+            ctx.set_progress(root_idx - 1, len(scan_roots), stage="Scanning category folders", detail=rel_root)
+            ctx.log("INFO", f"[SCAN] ({root_idx}/{len(scan_roots)}) {rel_root}")
+            f_dirs, b_dirs, l_idx, syms = await asyncio.to_thread(_scan_category_roots, media_dir, [root_dir])
+            folder_meta_dirs.extend(f_dirs)
+            bucket_meta_dirs.extend(b_dirs)
+            for k, v in l_idx.items():
+                loose_file_index.setdefault(k, []).extend(v)
+            all_symlinks.extend(syms)
+            ctx.set_progress(root_idx, len(scan_roots), stage="Scanning category folders", detail=rel_root)
+
+        repaired_set: set[Path] = set()
+        total_steps = len(folder_meta_dirs) + len(bucket_meta_dirs) + len(all_symlinks)
+        done_steps = 0
+        ctx.set_progress(0, total_steps, stage="Syncing & Repairing", detail="")
+
+        # Pass 1: Folder-level .movarr.json (relink broken symlinks + restore/sync DB records)
+        for folder, meta in folder_meta_dirs:
+            sources = meta.get("sources") or []
+            broken_links: list[Path] = await asyncio.to_thread(
+                lambda f=folder: [
+                    Path(r) / fn
+                    for r, _, fs in os.walk(f)
+                    for fn in fs
+                    if not fn.startswith(".") and (Path(r) / fn).is_symlink() and not (Path(r) / fn).exists()
+                ]
+            )
+            for fp in broken_links:
+                target = _resolve_broken_symlink_inbox_target(
+                    fp, inbox_dir, folder_root=folder, sources=sources
+                )
+                repaired_set.add(fp)
+                if target is not None:
+                    rel_fp = fp.relative_to(media_dir).as_posix()
+                    if not dry_run:
+                        fp.unlink()
+                        _create_relative_symlink(target, fp)
+                    repaired_links += 1
+                    ctx.inc_metric("repaired_links")
+                    actions_log.append({"src": rel_fp, "dst": str(target), "reason": "Repaired symlink"})
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'REPAIR'}] {rel_fp} -> {target}")
+                else:
+                    orphaned_links += 1
+                    ctx.inc_metric("orphaned_links")
+                    ctx.log("WARNING", f"[ORPHAN] Broken symlink with missing Inbox source: {fp}")
+
+            rel_parent = folder.parent.relative_to(media_dir).as_posix() if folder != media_dir else ""
+            for src in sources:
+                if not isinstance(src, dict) or not src.get("name"):
+                    continue
+                src_name = str(src["name"])
+                is_file = bool(src.get("is_file", False))
+                expected_dst = (folder / src_name) if is_file else folder
+                if expected_dst.exists() or expected_dst.is_symlink():
+                    confirmed_present_names.add(src_name)
+                existing_rec = self.state.get(src_name)
+                needs_sync = (
+                    existing_rec is None
+                    or existing_rec.get("status") != "moved"
+                    or existing_rec.get("dst_path") != str(expected_dst)
+                    or existing_rec.get("category") != rel_parent
+                )
+                if full_sync or needs_sync:
+                    if not dry_run:
+                        self.state.set(
+                            src_name,
+                            status="moved",
+                            category=rel_parent,
+                            locale=str(meta.get("country") or "") or None,
+                            matched_title=str(meta.get("title") or ""),
+                            tmdb_id=meta.get("tmdb_id"),
+                            imdb_id=str(meta.get("imdb_id") or ""),
+                            src_path=str(inbox_dir / src_name),
+                            dst_path=str(expected_dst),
+                        )
+                    synced_records += 1
+                    ctx.inc_metric("synced_records")
+                    actions_log.append({
+                        "src": src_name,
+                        "dst": str(expected_dst.relative_to(media_dir).as_posix()),
+                        "reason": "Synced DB from .movarr.json",
+                    })
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'SYNC-DB'}] {src_name} -> {expected_dst}")
+
+            done_steps += 1
+            if done_steps % 10 == 0 or done_steps == total_steps:
+                ctx.set_progress(done_steps, total_steps, stage="Syncing folders", detail=folder.name)
+                await asyncio.sleep(0)
+
+        # Pass 2: Bucket-level .movarr.json["files"] (sync DB, migrate manually moved loose files, prune deleted)
+        for bucket_dir, meta in bucket_meta_dirs:
+            files_map = dict(meta.get("files") or {})
+            for fname, entry in files_map.items():
+                if not isinstance(entry, dict):
+                    continue
+                cur_fp = bucket_dir / fname
+                if cur_fp.exists() or cur_fp.is_symlink():
+                    rel_bucket = bucket_dir.relative_to(media_dir).as_posix() if bucket_dir != media_dir else ""
+                    existing_rec = self.state.get(fname)
+                    if full_sync or (
+                        existing_rec is None
+                        or existing_rec.get("status") != "moved"
+                        or existing_rec.get("dst_path") != str(cur_fp)
+                        or existing_rec.get("category") != rel_bucket
+                    ):
+                        if not dry_run:
+                            self.state.set(
+                                fname,
+                                status="moved",
+                                category=rel_bucket,
+                                matched_title=str(entry.get("title") or ""),
+                                tmdb_id=entry.get("tmdb_id"),
+                                imdb_id=str(entry.get("imdb_id") or ""),
+                                src_path=str(inbox_dir / fname),
+                                dst_path=str(cur_fp),
+                            )
+                        synced_records += 1
+                        ctx.inc_metric("synced_records")
+                else:
+                    matches = [p for p in loose_file_index.get(fname, []) if p.parent != bucket_dir]
+                    if len(matches) == 1:
+                        new_fp = matches[0]
+                        confirmed_present_names.add(fname)
+                        new_rel_bucket = new_fp.parent.relative_to(media_dir).as_posix() if new_fp.parent != media_dir else ""
+                        if not dry_run:
+                            pop_loose_file_meta(bucket_dir, fname)
+                            record_loose_file_meta(
+                                new_fp.parent,
+                                fname,
+                                move_backend=str(entry.get("move_backend") or self.cfg.move_backend),
+                                sidecars=entry.get("sidecars"),
+                                category_id=str(entry.get("category_id") or ""),
+                                media_type=str(entry.get("media_type") or ""),
+                                title=str(entry.get("title") or ""),
+                                year=entry.get("year"),
+                                tmdb_id=entry.get("tmdb_id"),
+                                imdb_id=str(entry.get("imdb_id") or ""),
+                            )
+                            self.state.set(
+                                fname,
+                                status="moved",
+                                category=new_rel_bucket,
+                                locale=str(entry.get("country") or "") or None,
+                                matched_title=str(entry.get("title") or ""),
+                                tmdb_id=entry.get("tmdb_id"),
+                                imdb_id=str(entry.get("imdb_id") or ""),
+                                src_path=str(inbox_dir / fname),
+                                dst_path=str(new_fp),
+                            )
+                        migrated_meta += 1
+                        synced_records += 1
+                        ctx.inc_metric("migrated_meta")
+                        ctx.inc_metric("synced_records")
+                        actions_log.append({
+                            "src": fname,
+                            "dst": new_fp.relative_to(media_dir).as_posix(),
+                            "reason": "Migrated loose-file metadata & DB",
+                        })
+                        ctx.log("INFO", f"[{'PLAN' if dry_run else 'MIGRATE'}] {fname} -> {new_fp}")
+                    else:
+                        if not dry_run:
+                            pop_loose_file_meta(bucket_dir, fname)
+                        pruned_meta += 1
+                        ctx.inc_metric("pruned_meta")
+                        ctx.log("INFO", f"[{'PLAN' if dry_run else 'PRUNE'}] Removed stale metadata entry: {fname}")
+
+            done_steps += 1
+            if done_steps % 10 == 0 or done_steps == total_steps:
+                ctx.set_progress(done_steps, total_steps, stage="Syncing loose files", detail=bucket_dir.name)
+                await asyncio.sleep(0)
+
+        # Pass 3: Repair any remaining broken symlinks (e.g. unwrapped loose files or folders without .movarr.json)
+        for fp in all_symlinks:
+            done_steps += 1
+            if fp in repaired_set:
+                continue
+            if fp.is_symlink() and not fp.exists():
+                target = _resolve_broken_symlink_inbox_target(fp, inbox_dir)
+                if target is not None:
+                    rel_fp = fp.relative_to(media_dir).as_posix()
+                    if not dry_run:
+                        fp.unlink()
+                        _create_relative_symlink(target, fp)
+                    repaired_links += 1
+                    ctx.inc_metric("repaired_links")
+                    actions_log.append({"src": rel_fp, "dst": str(target), "reason": "Repaired loose symlink"})
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'REPAIR'}] {rel_fp} -> {target}")
+                else:
+                    orphaned_links += 1
+                    ctx.inc_metric("orphaned_links")
+                    ctx.log("WARNING", f"[ORPHAN] Broken symlink with missing Inbox source: {fp}")
+            if done_steps % 25 == 0 or done_steps == total_steps:
+                ctx.set_progress(done_steps, total_steps, stage="Checking symlinks", detail=fp.name)
+                await asyncio.sleep(0)
+
+        # Pass 4 (optional): Prune moved DB records whose destination no longer exists on disk
+        if prune_missing:
+            if not scan_roots:
+                ctx.log(
+                    "WARNING",
+                    "[PRUNE-SKIP] Skipping missing-record pruning because no configured category folders exist under MEDIA_DIR.",
+                )
+            else:
+                remaining_moved = self.state.list_items(status="moved")
+                ctx.set_progress(0, len(remaining_moved), stage="Pruning missing records", detail="")
+                for rec in remaining_moved:
+                    name = str(rec.get("name") or "")
+                    if not name or name in confirmed_present_names:
+                        continue
+                    cat_rel = str(rec.get("category") or "").strip("/")
+                    dst_raw = str(rec.get("dst_path") or "").strip()
+                    exists_on_disk = False
+                    if dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()):
+                        exists_on_disk = True
+                    elif cat_rel:
+                        cand = media_dir / cat_rel / name
+                        if cand.exists() or cand.is_symlink():
+                            exists_on_disk = True
+                    if exists_on_disk:
+                        continue
+
+                    if not dry_run:
+                        cleanup_meta_for_record(media_dir, rec)
+                        rec_id = str(rec.get("id") or "").strip()
+                        if rec_id:
+                            self.state.delete_by_id(rec_id)
+                        else:
+                            self.state.delete(name)
+                    pruned_records += 1
+                    ctx.inc_metric("pruned_records")
+                    target_label = dst_raw or (f"{cat_rel}/{name}" if cat_rel else "(missing)")
+                    actions_log.append({
+                        "src": name,
+                        "dst": target_label,
+                        "reason": "Pruned missing moved record",
+                    })
+                    ctx.log("INFO", f"[{'PLAN' if dry_run else 'PRUNE-DB'}] Missing from disk: {name} ({target_label})")
+
+        ctx.set_progress(total_steps, total_steps, stage="Done", detail="")
+        ctx.log(
+            "INFO",
+            f"Summary (dry_run={dry_run}): {backfilled_meta} backfilled .movarr.json, "
+            f"{repaired_links} repaired links, {orphaned_links} orphaned, "
+            f"{synced_records} DB synced, {migrated_meta} migrated, {pruned_meta} pruned meta, "
+            f"{pruned_records} pruned records",
+        )
+        return {
+            "dry_run": dry_run,
+            "backfilled_meta": backfilled_meta,
+            "repaired_links": repaired_links,
+            "orphaned_links": orphaned_links,
+            "synced_records": synced_records,
+            "migrated_meta": migrated_meta,
+            "pruned_meta": pruned_meta,
+            "pruned_records": pruned_records,
+            "moved_items": actions_log,
+        }

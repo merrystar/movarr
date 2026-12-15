@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+config.env
+/settings.json
+secrets.json
+state.json
+frontend/node_modules/
+.DS_Store
+frontend/src/paraglide/
+
+# IDE / editor & inlang cache
+.idea/
+.vscode/
+frontend/project.inlang/cache/

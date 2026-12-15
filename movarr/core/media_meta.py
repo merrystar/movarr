@@ -1,0 +1,423 @@
+"""Self-contained .movarr.json metadata helpers for media folders and unwrapped loose files."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("movarr")
+
+MOVARR_META_FILENAME = ".movarr.json"
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> bool:
+    tmp_path = path.parent / f".{path.name}.tmp.{os.getpid()}"
+    payload_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path.write_text(payload_text, encoding="utf-8")
+        try:
+            os.chmod(tmp_path, 0o666)
+        except OSError:
+            pass
+        try:
+            os.replace(tmp_path, path)
+        except PermissionError:
+            # NFS4/SMB shares may deny atomic RENAME over an existing file even when writable (0666)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            path.write_text(payload_text, encoding="utf-8")
+        return True
+    except OSError as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        log.warning("Failed to write %s: %s", path, exc)
+        return False
+
+
+def read_meta(directory: Path) -> dict[str, Any] | None:
+    """Read .movarr.json from a directory, returning None if absent or invalid."""
+    meta_path = directory / MOVARR_META_FILENAME
+    if not meta_path.is_file():
+        return None
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception as exc:
+        log.warning("Failed to read %s: %s", meta_path, exc)
+        return None
+
+
+def _media_identity_matches(
+    existing: dict[str, Any],
+    *,
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+    title: str = "",
+    year: int | None = None,
+) -> bool:
+    """Return True when two media identities clearly refer to the same work."""
+    # Case 1: Compare TMDB IDs when both present
+    ex_tmdb = existing.get("tmdb_id")
+    if tmdb_id and ex_tmdb:
+        return int(tmdb_id) == int(ex_tmdb)
+    # Case 2: Compare IMDb IDs when both present
+    ex_imdb = str(existing.get("imdb_id") or "").strip().lower()
+    if imdb_id and ex_imdb:
+        return imdb_id.strip().lower() == ex_imdb
+    # Case 3: Fall back to normalized title + year match
+    ex_title = str(existing.get("title") or "").strip().lower()
+    if title and ex_title and title.strip().lower() == ex_title:
+        ex_year = existing.get("year")
+        if year and ex_year:
+            return int(year) == int(ex_year)
+        return True
+    return False
+
+
+def can_merge_single_file_into_folder(
+    folder: Path,
+    *,
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+    title: str = "",
+    year: int | None = None,
+) -> bool:
+    """Return True ONLY when folder was created from single file(s) of the same media work."""
+    meta = read_meta(folder)
+    if not meta:
+        return False
+    sources = meta.get("sources")
+    if not isinstance(sources, list) or not sources:
+        return False
+    # Strict rule: only single-file-to-single-file merges are allowed (never merge into folder-based items)
+    if not all(isinstance(s, dict) and bool(s.get("is_file", False)) for s in sources):
+        return False
+    return _media_identity_matches(meta, tmdb_id=tmdb_id, imdb_id=imdb_id, title=title, year=year)
+
+
+def record_folder_source(
+    folder: Path,
+    *,
+    source_name: str,
+    is_file: bool,
+    move_backend: str,
+    sidecars: list[str] | None = None,
+    category_id: str = "",
+    media_type: str = "",
+    title: str = "",
+    original_title: str = "",
+    year: int | None = None,
+    country: str = "",
+    original_language: str = "",
+    primary_genre: str = "",
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+) -> bool:
+    """Create or update <folder>/.movarr.json with full token metadata and source entry."""
+    existing = read_meta(folder) or {}
+    prev_entry: dict[str, Any] = {}
+    sources: list[dict[str, Any]] = []
+    for s in existing.get("sources", []):
+        if isinstance(s, dict):
+            if s.get("name") == source_name:
+                prev_entry = s
+            else:
+                sources.append(s)
+    entry: dict[str, Any] = {
+        "name": source_name,
+        "is_file": bool(is_file),
+        "move_backend": move_backend,
+        "moved_at": int(time.time()),
+    }
+    effective_sidecars = prev_entry.get("sidecars") if sidecars is None else sidecars
+    clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
+    if clean_sidecars:
+        entry["sidecars"] = clean_sidecars
+    sources.append(entry)
+
+    payload: dict[str, Any] = {
+        "version": 1,
+        "category_id": category_id or existing.get("category_id") or "",
+        "media_type": media_type or existing.get("media_type") or "",
+        "title": title or existing.get("title") or "",
+        "original_title": original_title or existing.get("original_title") or "",
+        "year": year if year is not None else existing.get("year"),
+        "country": country or existing.get("country") or "",
+        "original_language": original_language or existing.get("original_language") or "",
+        "primary_genre": primary_genre or existing.get("primary_genre") or "",
+        "tmdb_id": tmdb_id if tmdb_id is not None else existing.get("tmdb_id"),
+        "imdb_id": imdb_id or existing.get("imdb_id") or "",
+        "sources": sources,
+    }
+    # Preserve loose-file map if somehow co-located
+    if isinstance(existing.get("files"), dict) and existing["files"]:
+        payload["files"] = existing["files"]
+    return _write_json_atomic(folder / MOVARR_META_FILENAME, payload)
+
+
+def remove_folder_source(folder: Path, source_name: str) -> tuple[dict[str, Any] | None, int]:
+    """Remove a single source entry from <folder>/.movarr.json. Returns (removed_entry, remaining_count)."""
+    meta = read_meta(folder)
+    if not meta or not isinstance(meta.get("sources"), list):
+        return None, 0
+    removed: dict[str, Any] | None = None
+    kept: list[dict[str, Any]] = []
+    for s in meta["sources"]:
+        if isinstance(s, dict) and s.get("name") == source_name and removed is None:
+            removed = s
+        else:
+            kept.append(s)
+    meta["sources"] = kept
+    meta_path = folder / MOVARR_META_FILENAME
+    has_files = isinstance(meta.get("files"), dict) and bool(meta["files"])
+    if not kept and not has_files:
+        try:
+            meta_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    else:
+        _write_json_atomic(meta_path, meta)
+    return removed, len(kept)
+
+
+def record_loose_file_meta(
+    bucket_dir: Path,
+    filename: str,
+    *,
+    move_backend: str,
+    sidecars: list[str] | None = None,
+    category_id: str = "",
+    media_type: str = "",
+    title: str = "",
+    original_title: str = "",
+    year: int | None = None,
+    country: str = "",
+    original_language: str = "",
+    primary_genre: str = "",
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+) -> bool:
+    """Record an unwrapped loose file entry inside <bucket_dir>/.movarr.json['files']."""
+    existing = read_meta(bucket_dir) or {"version": 1}
+    files_map = existing.get("files") if isinstance(existing.get("files"), dict) else {}
+    prev_file = files_map.get(filename) if isinstance(files_map.get(filename), dict) else {}
+    entry: dict[str, Any] = {
+        "category_id": category_id,
+        "media_type": media_type,
+        "title": title,
+        "original_title": original_title,
+        "year": year,
+        "country": country,
+        "original_language": original_language,
+        "primary_genre": primary_genre,
+        "tmdb_id": tmdb_id,
+        "imdb_id": imdb_id,
+        "move_backend": move_backend,
+        "moved_at": int(time.time()),
+    }
+    effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars
+    clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
+    if clean_sidecars:
+        entry["sidecars"] = clean_sidecars
+    files_map[filename] = entry
+    existing["version"] = 1
+    existing["files"] = files_map
+    return _write_json_atomic(bucket_dir / MOVARR_META_FILENAME, existing)
+
+
+def pop_loose_file_meta(bucket_dir: Path, filename: str) -> dict[str, Any] | None:
+    """Remove and return a loose file entry from <bucket_dir>/.movarr.json['files']."""
+    meta = read_meta(bucket_dir)
+    if not meta or not isinstance(meta.get("files"), dict) or filename not in meta["files"]:
+        return None
+    entry = meta["files"].pop(filename)
+    meta_path = bucket_dir / MOVARR_META_FILENAME
+    has_sources = isinstance(meta.get("sources"), list) and bool(meta["sources"])
+    if not meta["files"] and not has_sources:
+        try:
+            meta_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    else:
+        _write_json_atomic(meta_path, meta)
+    return entry if isinstance(entry, dict) else None
+
+
+def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
+    """Remove only this item's metadata entry from .movarr.json without touching any media files."""
+    name = str(rec.get("name") or "").strip()
+    dst_raw = str(rec.get("dst_path") or "").strip()
+    if not name or not dst_raw:
+        return False
+    dst_path = Path(dst_raw)
+    try:
+        dst_path.relative_to(media_dir)
+    except ValueError:
+        return False
+
+    # Case 1: dst_path is a media directory -> remove source entry from <dst_path>/.movarr.json
+    if dst_path.is_dir():
+        removed, _ = remove_folder_source(dst_path, name)
+        return removed is not None
+
+    # Case 2: dst_path is a file (either inside a wrapped folder or loose in a bucket dir)
+    parent = dst_path.parent
+    if not parent.is_dir():
+        return False
+    removed, _ = remove_folder_source(parent, name)
+    if removed is not None:
+        return True
+    popped = pop_loose_file_meta(parent, dst_path.name)
+    return popped is not None
+
+
+def resolve_moved_item_category(
+    rec: dict[str, Any],
+    media_dir: Path,
+    categories: list[Any],
+) -> Any | None:
+    """Identify which CategoryRule owns a moved DB record using .movarr.json category_id or base_folder prefix."""
+    dst_raw = str(rec.get("dst_path") or "").strip()
+    if dst_raw:
+        dst_path = Path(dst_raw)
+        meta_dir = dst_path if dst_path.is_dir() else dst_path.parent
+        meta = read_meta(meta_dir)
+        if meta:
+            cat_id = ""
+            if isinstance(meta.get("sources"), list) and meta.get("category_id"):
+                cat_id = str(meta["category_id"])
+            elif isinstance(meta.get("files"), dict) and dst_path.name in meta["files"]:
+                entry = meta["files"][dst_path.name]
+                if isinstance(entry, dict) and entry.get("category_id"):
+                    cat_id = str(entry["category_id"])
+            if cat_id:
+                for c in categories:
+                    if c.id == cat_id:
+                        return c
+
+    cat_rel = str(rec.get("category") or "").strip("/").replace("\\", "/")
+    if not cat_rel and dst_raw:
+        try:
+            rel_p = Path(dst_raw).relative_to(media_dir)
+            cat_rel = rel_p.parent.as_posix().strip("/")
+        except ValueError:
+            cat_rel = ""
+    if not cat_rel:
+        return None
+
+    # Longest base_folder prefix match
+    best = None
+    best_len = -1
+    for c in categories:
+        base = (c.base_folder or c.folder).strip("/").replace("\\", "/")
+        if not base:
+            continue
+        if cat_rel == base or cat_rel.startswith(base + "/"):
+            if len(base) > best_len:
+                best = c
+                best_len = len(base)
+    return best
+
+
+def compute_expected_dst(
+    rec: dict[str, Any],
+    cat: Any,
+    media_dir: Path,
+    *,
+    tmdb_language: str = "en-US",
+    home_country: str = "United States",
+) -> tuple[bool, Path | None]:
+    """Compare a moved record's current dst_path against the category's current Destination Path & Folder Template.
+
+    Returns (needs_reorganize, expected_dst_path).
+    Never suggests moving an item into Other/Unknown when token metadata is missing.
+    """
+    from .parser import render_destination_path_with_missing, render_title_folder_name
+
+    name = str(rec.get("name") or "").strip()
+    dst_raw = str(rec.get("dst_path") or "").strip()
+    if not name or not dst_raw or not cat:
+        return False, None
+
+    cur_path = Path(dst_raw)
+    if not cur_path.exists() and not cur_path.is_symlink():
+        return False, None
+
+    is_dir = cur_path.is_dir()
+    meta_dir = cur_path if is_dir else cur_path.parent
+    meta = read_meta(meta_dir) or {}
+    sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+    in_wrapped_folder = bool((not is_dir) and any(isinstance(s, dict) and s.get("name") == name for s in sources))
+    loose_entry = (
+        meta.get("files", {}).get(cur_path.name, {})
+        if (not is_dir and not in_wrapped_folder and isinstance(meta.get("files"), dict))
+        else {}
+    )
+    if not isinstance(loose_entry, dict):
+        loose_entry = {}
+
+    title = str(meta.get("title") or loose_entry.get("title") or rec.get("matched_title") or "").strip()
+    original_title = str(meta.get("original_title") or loose_entry.get("original_title") or "").strip()
+    year = meta.get("year") if meta.get("year") is not None else loose_entry.get("year")
+    tmdb_id = meta.get("tmdb_id") or loose_entry.get("tmdb_id") or rec.get("tmdb_id")
+    imdb_id = str(meta.get("imdb_id") or loose_entry.get("imdb_id") or "").strip()
+    original_language = str(meta.get("original_language") or loose_entry.get("original_language") or "").strip() or None
+    primary_genre = str(meta.get("primary_genre") or loose_entry.get("primary_genre") or "").strip() or None
+    country = str(meta.get("country") or loose_entry.get("country") or rec.get("locale") or "").strip() or None
+
+    # Compute expected destination parent dir from Destination Path
+    if cat.has_path_tokens:
+        expected_rel_dir, missing_toks = render_destination_path_with_missing(
+            cat.folder,
+            original_language=original_language,
+            country_english=country,
+            year=int(year) if year else None,
+            primary_genre=primary_genre,
+            tmdb_language=tmdb_language,
+            home_country=home_country,
+        )
+        # Never mark needs_reorganize if required token metadata is missing (prevents moving valid items into Other/Unknown)
+        if missing_toks:
+            return False, None
+        expected_rel_dir = expected_rel_dir or cat.base_folder
+    else:
+        expected_rel_dir = cat.resolve_rel_folder(media_dir)
+    expected_rel_dir = expected_rel_dir.strip("/")
+    if not expected_rel_dir:
+        return False, None
+
+    # Compute expected folder name if Title Folder Name Template is enabled
+    rendered_folder = ""
+    if cat.rename_title_folder and title:
+        rendered_folder = render_title_folder_name(
+            cat.title_folder_template,
+            title=title,
+            original_title=original_title,
+            year=int(year) if year else None,
+            tmdb_id=tmdb_id,
+            imdb_id=imdb_id,
+            country=country or "",
+            original_name=name,
+        )
+
+    if is_dir:
+        leaf = rendered_folder or cur_path.name
+        expected_dst = media_dir / expected_rel_dir / leaf
+    elif rendered_folder:
+        expected_dst = media_dir / expected_rel_dir / rendered_folder / cur_path.name
+    elif in_wrapped_folder:
+        expected_dst = media_dir / expected_rel_dir / cur_path.parent.name / cur_path.name
+    else:
+        expected_dst = media_dir / expected_rel_dir / cur_path.name
+
+    return (expected_dst != cur_path), expected_dst

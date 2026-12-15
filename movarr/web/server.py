@@ -1,0 +1,1357 @@
+"""FastAPI REST API, auto-generated Swagger UI (/api/docs), SSE live logs, and Svelte SPA serving."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from contextlib import asynccontextmanager
+from dataclasses import replace as dc_replace
+from datetime import datetime
+import base64
+import json
+import logging
+import os
+import platform
+import sqlite3
+import sys
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+import aiohttp
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from .schemas import (
+    AIModelsResponse,
+    AIProviderName,
+    AboutResponse,
+    AuthAccountUpdateRequest,
+    AuthLoginRequest,
+    AuthSetupRequest,
+    AuthStatusResponse,
+    AuthUserResponse,
+    BulkActionResponse,
+    BulkItemActionRequest,
+    CountriesResponse,
+    DownloadActionRequest,
+    DownloadActionResponse,
+    DownloaderBackendName,
+    DownloadsListResponse,
+    ERROR_RESPONSES,
+    GenresResponse,
+    InstallableTitleParserId,
+    IntegrationServiceName,
+    IntegrationTestRequest,
+    InteractiveBotId,
+    InteractiveBotTestRequest,
+    InteractiveBotTestResponse,
+    InteractiveBotTestStatusResponse,
+    TelegramDetectChatIdRequest,
+    TelegramDetectChatIdResponse,
+    ItemActionRequest,
+    ItemStatusFilter,
+    ItemsListResponse,
+    JobActionResponse,
+    JobIdName,
+    JobRunRequest,
+    JobScheduleRequest,
+    JobSnapshotModel,
+    JobsListResponse,
+    LanguagesResponse,
+    LogsResponse,
+    NotificationTestRequest,
+    OkResponse,
+    PlexLibrariesResponse,
+    PlexPinCreateResponse,
+    PlexPinStatusResponse,
+    SecretsResponse,
+    SecretsUpdateRequest,
+    SettingsPayload,
+    SystemStatusResponse,
+    TitleParserCompareRequest,
+    TitleParserCompareResponse,
+    TitleParserInstallResponse,
+    TitleParserValidateRequest,
+    TitleParserValidateResponse,
+)
+
+from ..bots import InteractiveBotHub
+from ..classifiers import AIDecisionRouter, TMDBClient
+from ..core.auth import ACTION_TOKEN_HEADER, SESSION_COOKIE_NAME, SESSION_TTL_SEC, AuthStore
+from ..core.i18n import normalize_ui_language
+from ..core.media_meta import (
+    cleanup_meta_for_record,
+    compute_expected_dst,
+    resolve_moved_item_category,
+)
+from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
+from ..core.parser import list_all_countries, list_all_languages
+from ..core.title_parsers import (
+    install_title_parser_package,
+    is_docker_env,
+    list_title_parser_options,
+    record_installed_title_parser,
+    resolve_title_parser,
+    sync_installed_title_parsers,
+)
+from ..core.state import StateStore
+from ..integrations import (
+    ArrClient,
+    DownloadClientRouter,
+    NotificationManager,
+    QBittorrentClient,
+    TransmissionClient,
+    list_plex_libraries,
+    ping_plex,
+)
+from ..jobs import (
+    ImportExistingMediaJob,
+    JobManager,
+    ProcessExistingInboxJob,
+    ReorganizeMediaJob,
+    ScanInboxJob,
+    SyncPlexJob,
+    SyncPlexmatchJob,
+    SyncRepairJob,
+)
+
+log = logging.getLogger("movarr")
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+class LogBroadcaster(logging.Handler):
+    """In-memory ring buffer and asyncio SSE fan-out handler for live log streaming."""
+
+    def __init__(self, maxlen: int = 2000) -> None:
+        super().__init__()
+        self.buffer: deque[dict[str, str]] = deque(maxlen=maxlen)
+        self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, str]]]] = set()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            entry = {
+                "ts": datetime.fromtimestamp(record.created).strftime("%Y-%m-%d %H:%M:%S"),
+                "level": record.levelname,
+                "logger": record.name,
+                "message": record.getMessage(),
+            }
+        except Exception:
+            return
+        self.buffer.append(entry)
+        for loop, q in list(self._subscribers):
+            if loop.is_closed():
+                self._subscribers.discard((loop, q))
+                continue
+            try:
+                loop.call_soon_threadsafe(self._push_nowait, q, entry)
+            except RuntimeError:
+                self._subscribers.discard((loop, q))
+
+    @staticmethod
+    def _push_nowait(q: asyncio.Queue[dict[str, str]], entry: dict[str, str]) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(entry)
+        except asyncio.QueueFull:
+            pass
+
+    def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue[dict[str, str]]:
+        q: asyncio.Queue[dict[str, str]] = asyncio.Queue(maxsize=200)
+        self._subscribers.add((loop, q))
+        return q
+
+    def unsubscribe(self, loop: asyncio.AbstractEventLoop, q: asyncio.Queue[dict[str, str]]) -> None:
+        self._subscribers.discard((loop, q))
+
+    def snapshot(self, limit: int = 200) -> list[dict[str, str]]:
+        if limit <= 0:
+            return list(self.buffer)
+        return list(self.buffer)[-limit:]
+
+
+LOG_BROADCASTER = LogBroadcaster()
+
+
+def install_log_broadcaster() -> LogBroadcaster:
+    """Attach the shared LogBroadcaster to the movarr logger once."""
+    target_logger = logging.getLogger("movarr")
+    if LOG_BROADCASTER not in target_logger.handlers:
+        target_logger.addHandler(LOG_BROADCASTER)
+    return LOG_BROADCASTER
+
+
+_PUBLIC_API_PATHS = {
+    "/api/auth/status",
+    "/api/auth/setup",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/countries",
+    "/api/languages",
+    "/api/bots/ntfy/test-ack",
+    "/api/docs",
+    "/api/redoc",
+    "/api/openapi.json",
+}
+
+
+def create_fastapi_app(
+    cfg: Config,
+    settings: SettingsStore,
+    state: StateStore,
+    session: aiohttp.ClientSession,
+    tr: TransmissionClient,
+    arr: ArrClient,
+    ai: AIDecisionRouter | None = None,
+    secrets: SecretStore | None = None,
+    notifier: NotificationManager | None = None,
+    bot_hub: InteractiveBotHub | None = None,
+    job_manager: JobManager | None = None,
+    item_action_handler: Callable[[str, str, str], Awaitable[tuple[bool, str]]] | None = None,
+    downloader: DownloadClientRouter | None = None,
+    on_download_added: Callable[[], None] | None = None,
+) -> FastAPI:
+    install_log_broadcaster()
+    secret_store = secrets or SecretStore(cfg.settings_file.with_name("secrets.json"), cfg)
+    auth_store = AuthStore(state)
+    notif_mgr = notifier or NotificationManager(cfg, settings, session)
+    dl_router = downloader or DownloadClientRouter(cfg, settings, session)
+    if job_manager is None:
+        job_manager = JobManager(state=state)
+        job_manager.register(ScanInboxJob(cfg, settings, state))
+        job_manager.register(ProcessExistingInboxJob(cfg, settings, state))
+        job_manager.register(ImportExistingMediaJob(cfg, settings, state))
+        job_manager.register(ReorganizeMediaJob(cfg, settings, state=state))
+        job_manager.register(SyncPlexJob(cfg, settings))
+        job_manager.register(SyncPlexmatchJob(cfg, settings, state))
+        job_manager.register(SyncRepairJob(cfg, settings, state))
+    tmdb_ref = TMDBClient(cfg, settings, session)
+    genres_cache: dict[str, Any] = {"ts": 0.0, "data": []}
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        restore_task = asyncio.create_task(sync_installed_title_parsers(state))
+        try:
+            yield
+        finally:
+            if not restore_task.done():
+                restore_task.cancel()
+
+    app = FastAPI(
+        title="Movarr API",
+        version="1.0.0",
+        description="Automated media torrent classifier, mover, and integration manager.",
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+        lifespan=_lifespan,
+    )
+
+    @app.middleware("http")
+    async def auth_middleware(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        if path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
+            token = request.cookies.get(SESSION_COOKIE_NAME)
+            if not auth_store.verify_session_token(token):
+                # Allow signed HMAC action tokens (e.g. ntfy interactive action buttons) on POST /api/items/{id}/action
+                action_tok = request.headers.get(ACTION_TOKEN_HEADER)
+                parts = path.strip("/").split("/")
+                if (
+                    action_tok
+                    and request.method == "POST"
+                    and len(parts) == 4
+                    and parts[0] == "api"
+                    and parts[1] == "items"
+                    and parts[3] == "action"
+                ):
+                    try:
+                        body_bytes = await request.body()
+                        payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+                        act = str(payload.get("action") or "")
+                        cat_id = str(payload.get("category_id") or "")
+                        if auth_store.verify_action_token(action_tok, parts[2], act, cat_id):
+                            return await call_next(request)
+                    except Exception:
+                        pass
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        return await call_next(request)
+
+    def _set_session_cookie(response: Response) -> None:
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=auth_store.create_session_token(),
+            max_age=SESSION_TTL_SEC,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+
+    @app.get("/api/auth/status", tags=["Auth"], summary="Get Auth Status", response_model=AuthStatusResponse)
+    async def get_auth_status(request: Request) -> dict[str, Any]:
+        token = request.cookies.get(SESSION_COOKIE_NAME)
+        user = auth_store.verify_session_token(token)
+        return {
+            "setup_required": auth_store.setup_required,
+            "authenticated": bool(user),
+            "username": user or "",
+        }
+
+    @app.post("/api/auth/setup", tags=["Auth"], summary="Complete Initial Setup", response_model=AuthUserResponse, responses={400: ERROR_RESPONSES[400]})
+    async def post_auth_setup(body: AuthSetupRequest, response: Response) -> dict[str, Any]:
+        if not auth_store.setup_required:
+            raise HTTPException(status_code=400, detail="Initial setup has already been completed")
+        try:
+            auth_store.complete_setup(body.username, body.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        settings.reload_if_changed()
+        gen = settings.data.setdefault("general", {})
+        if body.home_country.strip():
+            gen["home_country"] = body.home_country.strip()
+        if body.tmdb_language.strip():
+            gen["tmdb_language"] = body.tmdb_language.strip()
+            cfg.tmdb_language = body.tmdb_language.strip()
+        if body.ui_language.strip():
+            gen["ui_language"] = normalize_ui_language(body.ui_language)
+        settings.data["configured"] = True
+        settings.save()
+        _set_session_cookie(response)
+        log.info("Completed initial setup for user '%s' (home_country=%s)", auth_store.username, body.home_country)
+        return {"ok": True, "username": auth_store.username}
+
+    @app.post("/api/auth/login", tags=["Auth"], summary="Sign In", response_model=AuthUserResponse, responses={401: ERROR_RESPONSES[401]})
+    async def post_auth_login(body: AuthLoginRequest, response: Response) -> dict[str, Any]:
+        if auth_store.setup_required:
+            raise HTTPException(status_code=400, detail="Initial setup required")
+        if not auth_store.verify_credentials(body.username, body.password):
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+        _set_session_cookie(response)
+        return {"ok": True, "username": auth_store.username}
+
+    @app.post("/api/auth/logout", tags=["Auth"], summary="Sign Out", response_model=OkResponse)
+    async def post_auth_logout(response: Response) -> dict[str, Any]:
+        response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+        return {"ok": True}
+
+    @app.put("/api/auth/account", tags=["Auth"], summary="Update Account Credentials", response_model=AuthUserResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def put_auth_account(body: AuthAccountUpdateRequest, response: Response) -> dict[str, Any]:
+        try:
+            auth_store.update_credentials(body.current_password, body.username, body.new_password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _set_session_cookie(response)
+        log.info("Updated WebUI account credentials for user '%s'", auth_store.username)
+        return {"ok": True, "username": auth_store.username}
+
+    @app.get("/", include_in_schema=False)
+    async def serve_index() -> FileResponse:
+        index_path = STATIC_DIR / "index.html"
+        if not index_path.is_file():
+            raise HTTPException(status_code=500, detail="Movarr static UI files missing")
+        return FileResponse(index_path)
+
+    @app.get("/api/settings", tags=["Settings"], summary="Get Settings", response_model=SettingsPayload, responses={401: ERROR_RESPONSES[401]})
+    async def get_settings() -> dict[str, Any]:
+        settings.reload_if_changed()
+        settings.apply_runtime_overrides(cfg)
+        return settings.effective_settings_payload(cfg)
+
+    def _has_top_level_media(cat_dir: Path) -> bool:
+        """Fast 1-level non-recursive check (breaks on first non-hidden entry)."""
+        if not cat_dir.is_dir():
+            return False
+        try:
+            with os.scandir(cat_dir) as it:
+                for entry in it:
+                    if not entry.name.startswith("."):
+                        return True
+        except OSError:
+            return False
+        return False
+
+    @app.put("/api/settings", tags=["Settings"], summary="Update Settings", response_model=SettingsPayload, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def put_settings(body: SettingsPayload) -> dict[str, Any]:
+        payload = body.model_dump()
+        if not isinstance(payload, dict) or not payload.get("categories"):
+            raise HTTPException(status_code=400, detail="At least one category is required")
+        for raw_cat in payload.get("categories") or []:
+            if isinstance(raw_cat, dict) and has_dot_path_segments(str(raw_cat.get("folder") or "")):
+                cname = str(raw_cat.get("name") or raw_cat.get("id") or "Category")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Category '{cname}': '.' and '..' path segments are not allowed in Destination Path Template",
+                )
+        prev_data = json.loads(json.dumps(settings.data))
+        old_cats = {c.id: c for c in settings.categories}
+        payload.pop("_runtime", None)
+        payload.pop("reorganize_recommended", None)
+        updated = settings.update(payload)
+        settings.apply_runtime_overrides(cfg)
+        if bot_hub:
+            await bot_hub.reload_from_settings()
+
+        # Detect categories whose Destination Path or Media Folder Name Template changed
+        changed_cats: list[Any] = []
+        for new_c in settings.categories:
+            old_c = old_cats.get(new_c.id)
+            if not old_c:
+                continue
+            if (
+                old_c.folder != new_c.folder
+                or old_c.rename_title_folder != new_c.rename_title_folder
+                or old_c.title_folder_template != new_c.title_folder_template
+            ):
+                changed_cats.append((old_c, new_c))
+
+        reorg_rec: dict[str, Any] | None = None
+        if changed_cats:
+            changed_ids = {nc.id for _, nc in changed_cats}
+            old_bases = {oc.id: (oc.base_folder or oc.folder).strip("/") for oc, _ in changed_cats}
+            new_by_id = {nc.id: nc for _, nc in changed_cats}
+            count = 0
+            for rec in state.list_items(status="moved"):
+                owner = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
+                if owner is None:
+                    cat_rel = str(rec.get("category") or "").strip("/")
+                    for cid, obase in old_bases.items():
+                        if obase and (cat_rel == obase or cat_rel.startswith(obase + "/")):
+                            owner = new_by_id[cid]
+                            break
+                if owner and owner.id in changed_ids:
+                    needs, _ = compute_expected_dst(
+                        rec,
+                        owner,
+                        cfg.media_dir,
+                        tmdb_language=cfg.tmdb_language,
+                        home_country=settings.home_country,
+                    )
+                    if needs:
+                        count += 1
+
+            has_existing = False
+            if count == 0:
+                for old_c, new_c in changed_cats:
+                    for b in {(new_c.base_folder or new_c.folder).strip("/"), (old_c.base_folder or old_c.folder).strip("/")}:
+                        if b and _has_top_level_media(cfg.media_dir / b):
+                            has_existing = True
+                            break
+                    if has_existing:
+                        break
+
+            if count > 0 or has_existing:
+                reorg_rec = {
+                    "count": count,
+                    "has_existing": has_existing,
+                    "categories": [nc.name for _, nc in changed_cats],
+                }
+
+        changed_sections = [
+            k for k in updated if k not in ("version", "configured") and updated.get(k) != prev_data.get(k)
+        ]
+        if changed_sections:
+            log.info("Updated settings via WebUI (changed: %s)", ", ".join(changed_sections))
+        else:
+            log.info("Updated settings via WebUI (no changes)")
+        res_payload = settings.effective_settings_payload(cfg)
+        if reorg_rec is not None:
+            res_payload["reorganize_recommended"] = reorg_rec
+        return res_payload
+
+    @app.get("/api/countries", tags=["Reference"], summary="List Countries", response_model=CountriesResponse)
+    async def get_countries() -> dict[str, Any]:
+        return {"countries": list_all_countries()}
+
+    @app.get("/api/languages", tags=["Reference"], summary="List Languages", response_model=LanguagesResponse)
+    async def get_languages() -> dict[str, Any]:
+        return {"languages": list_all_languages()}
+
+    @app.post("/api/integrations/plex/pin", tags=["Integrations"], summary="Create Plex OAuth PIN", response_model=PlexPinCreateResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def create_plex_pin() -> dict[str, Any]:
+        import urllib.parse
+        import uuid
+
+        client_id = f"movarr-{uuid.uuid4()}"
+        headers = {
+            "Accept": "application/json",
+            "X-Plex-Product": "Movarr",
+            "X-Plex-Version": "1.0.0",
+            "X-Plex-Client-Identifier": client_id,
+        }
+        try:
+            async with session.post(
+                "https://plex.tv/api/v2/pins",
+                params={"strong": "true"},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=12),
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status not in (200, 201) or not isinstance(data, dict) or not data.get("id") or not data.get("code"):
+                    raise HTTPException(status_code=400, detail=f"Plex PIN request failed (HTTP {resp.status})")
+                pin_id = int(data["id"])
+                code = str(data["code"])
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not contact plex.tv: {exc}")
+
+        qs = urllib.parse.urlencode({
+            "clientID": client_id,
+            "code": code,
+            "context[device][product]": "Movarr",
+        })
+        auth_url = f"https://app.plex.tv/auth#?{qs}"
+        return {
+            "ok": True,
+            "pin_id": pin_id,
+            "code": code,
+            "client_id": client_id,
+            "auth_url": auth_url,
+        }
+
+    @app.get("/api/integrations/plex/pin/{pin_id}", tags=["Integrations"], summary="Poll Plex OAuth PIN Status", response_model=PlexPinStatusResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def poll_plex_pin(
+        pin_id: int,
+        code: str = Query(..., min_length=2, description="Plex OAuth PIN code."),
+        client_id: str = Query(..., min_length=4, description="Client identifier returned by POST /api/integrations/plex/pin."),
+    ) -> dict[str, Any]:
+        headers = {
+            "Accept": "application/json",
+            "X-Plex-Client-Identifier": client_id,
+        }
+        try:
+            async with session.get(
+                f"https://plex.tv/api/v2/pins/{pin_id}",
+                params={"code": code},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=12),
+            ) as resp:
+                if resp.status == 404:
+                    return {"status": "expired", "token": None}
+                data = await resp.json(content_type=None)
+                if resp.status == 200 and isinstance(data, dict):
+                    tok = str(data.get("authToken") or "").strip()
+                    if tok:
+                        return {"status": "authorized", "token": tok}
+                    return {"status": "waiting", "token": None}
+                raise HTTPException(status_code=400, detail=f"Plex PIN check failed (HTTP {resp.status})")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not poll plex.tv: {exc}")
+
+    @app.get("/api/plex/libraries", tags=["System"], summary="List Plex Libraries", response_model=PlexLibrariesResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_plex_libraries() -> dict[str, Any]:
+        libs = await list_plex_libraries(cfg, session)
+        return {"libraries": libs}
+
+    @app.post("/api/title-parsers/{parser_id}/install", tags=["Classifiers"], summary="Install Title Parser", response_model=TitleParserInstallResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def post_install_title_parser(parser_id: InstallableTitleParserId) -> dict[str, Any]:
+        ok, detail, status_code = await install_title_parser_package(parser_id)
+        if not ok:
+            raise HTTPException(status_code=status_code, detail=detail)
+        record_installed_title_parser(state, parser_id)
+        return {"ok": True, "detail": detail, "title_parsers": list_title_parser_options()}
+
+    @app.post("/api/title-parsers/validate-custom", tags=["Classifiers"], summary="Validate Custom Title Parser", response_model=TitleParserValidateResponse, responses={401: ERROR_RESPONSES[401]})
+    async def post_validate_custom_title_parser(body: TitleParserValidateRequest | None = None) -> dict[str, Any]:
+        from ..core.title_parsers.custom import validate_custom_title_parser
+
+        raw_path = str((body.path if body and body.path is not None else settings.custom_title_parser) or "").strip()
+        return validate_custom_title_parser(raw_path)
+
+    @app.post("/api/title-parsers/compare", tags=["Classifiers"], summary="Compare Title Parsers", response_model=TitleParserCompareResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def post_compare_title_parsers(body: TitleParserCompareRequest) -> dict[str, Any]:
+        raw_name = body.filename.strip()
+        if not raw_name:
+            raise HTTPException(status_code=400, detail="Filename is required")
+        custom_path = str((body or {}).get("custom_path") or settings.custom_title_parser or "").strip()
+        options = list_title_parser_options()
+        results: list[dict[str, Any]] = []
+        for opt in options:
+            pid = str(opt["id"])
+            avail = bool(opt["available"])
+            if pid == "custom" and not custom_path:
+                continue
+            if not avail:
+                results.append({
+                    "id": pid,
+                    "label": opt["label"],
+                    "available": False,
+                    "queries": [],
+                    "year": None,
+                    "is_tv": False,
+                    "error": "",
+                })
+                continue
+            try:
+                parser = resolve_title_parser(pid, custom_path=custom_path)
+                queries = parser.parse_titles(raw_name)
+                year = parser.parse_year(raw_name)
+                is_tv = bool(parser.has_tv_pattern(raw_name))
+                results.append({
+                    "id": pid,
+                    "label": opt["label"],
+                    "available": True,
+                    "queries": queries,
+                    "year": year,
+                    "is_tv": is_tv,
+                    "error": "",
+                })
+            except Exception as exc:
+                results.append({
+                    "id": pid,
+                    "label": opt["label"],
+                    "available": True,
+                    "queries": [],
+                    "year": None,
+                    "is_tv": False,
+                    "error": str(exc),
+                })
+        return {"filename": raw_name, "results": results}
+
+    @app.post("/api/integrations/{service}/test", tags=["System"], summary="Test Integration Connection", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def post_test_integration(service: IntegrationServiceName, body: IntegrationTestRequest | None = None) -> dict[str, Any]:
+        svc = service.strip().lower()
+        overrides = body.model_dump(exclude_none=True) if body else {}
+        test_cfg = cfg
+
+        def _val(key: str, fallback: str) -> str:
+            v = str(overrides.get(key) or "").strip()
+            return v if v else fallback
+
+        if svc == "plex":
+            url = _val("url", cfg.plex_url)
+            token = _val("token", cfg.plex_token)
+            if not url or not token:
+                raise HTTPException(status_code=400, detail="Plex URL and Plex Token are required")
+            test_cfg = dc_replace(cfg, plex_url=url, plex_token=token)
+            ok = await ping_plex(test_cfg, session)
+            label = "Plex"
+        elif svc == "radarr":
+            url = _val("url", cfg.radarr_url)
+            api_key = _val("api_key", cfg.radarr_api_key)
+            if not url or not api_key:
+                raise HTTPException(status_code=400, detail="Radarr URL and API Key are required")
+            test_cfg = dc_replace(cfg, radarr_url=url, radarr_api_key=api_key)
+            ok = await ArrClient(test_cfg, session).ping("radarr")
+            label = "Radarr"
+        elif svc == "sonarr":
+            url = _val("url", cfg.sonarr_url)
+            api_key = _val("api_key", cfg.sonarr_api_key)
+            if not url or not api_key:
+                raise HTTPException(status_code=400, detail="Sonarr URL and API Key are required")
+            test_cfg = dc_replace(cfg, sonarr_url=url, sonarr_api_key=api_key)
+            ok = await ArrClient(test_cfg, session).ping("sonarr")
+            label = "Sonarr"
+        elif svc == "transmission":
+            url = _val("url", cfg.transmission_url)
+            user = _val("user", cfg.transmission_user)
+            password = _val("password", cfg.transmission_pass)
+            if not url:
+                raise HTTPException(status_code=400, detail="Transmission RPC URL is required")
+            test_cfg = dc_replace(cfg, transmission_url=url, transmission_user=user, transmission_pass=password)
+            ok = await TransmissionClient(test_cfg, session).ping()
+            label = "Transmission"
+        elif svc == "qbittorrent":
+            url = _val("url", cfg.qbittorrent_url)
+            api_key = _val("api_key", cfg.qbittorrent_api_key)
+            user = _val("user", cfg.qbittorrent_user)
+            password = _val("password", cfg.qbittorrent_pass)
+            if not url:
+                raise HTTPException(status_code=400, detail="qBittorrent WebUI URL is required")
+            test_cfg = dc_replace(
+                cfg,
+                qbittorrent_url=url,
+                qbittorrent_api_key=api_key,
+                qbittorrent_user=user,
+                qbittorrent_pass=password,
+            )
+            ok = await QBittorrentClient(test_cfg, session).ping()
+            label = "qBittorrent"
+        elif svc == "tmdb":
+            read_token = _val("read_token", cfg.tmdb_read_token)
+            api_key = _val("api_key", cfg.tmdb_api_key)
+            if not read_token and not api_key:
+                raise HTTPException(status_code=400, detail="TMDB Read Access Token or API Key is required")
+            headers = {"Authorization": f"Bearer {read_token}"} if read_token else {}
+            params = {} if read_token else {"api_key": api_key}
+            try:
+                async with session.get(
+                    "https://api.themoviedb.org/3/configuration",
+                    headers=headers,
+                    params=params,
+                    timeout=aiohttp.ClientTimeout(total=12),
+                ) as resp:
+                    if resp.status == 200:
+                        return {"ok": True, "service": svc, "detail": "Connected to TMDB!"}
+                    data = await resp.json(content_type=None)
+                    msg = data.get("status_message") if isinstance(data, dict) else None
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"TMDB API error (HTTP {resp.status}): {msg or 'Invalid credentials'}",
+                    )
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"TMDB connection failed: {exc}")
+        elif svc == "imdb":
+            api_key = _val("api_key", cfg.omdb_api_key)
+            if not api_key:
+                raise HTTPException(status_code=400, detail="OMDb API Key is required")
+            if api_key.lower().startswith(("http://", "https://")):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enter the OMDb API key itself (e.g. a1b2c3d4), not a URL.",
+                )
+            try:
+                async with session.get(
+                    "https://www.omdbapi.com/",
+                    params={"apikey": api_key, "i": "tt0133093"},
+                    timeout=aiohttp.ClientTimeout(total=12),
+                ) as resp:
+                    data = await resp.json(content_type=None)
+                    if resp.status == 200 and isinstance(data, dict) and data.get("Response") == "True":
+                        return {"ok": True, "service": svc, "detail": "Connected to IMDb (OMDb)!"}
+                    err = data.get("Error") if isinstance(data, dict) else None
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"OMDb API error (HTTP {resp.status}): {err or 'Invalid API key'}",
+                    )
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"OMDb connection failed: {exc}")
+        else:
+            raise HTTPException(status_code=404, detail=f"Unknown integration: {service}")
+
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"Could not connect to {label}. Check URL and credentials.")
+        return {"ok": True, "service": svc, "detail": f"Connected to {label}!"}
+
+    @app.get("/api/genres", tags=["Reference"], summary="List Genres", response_model=GenresResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_genres() -> dict[str, Any]:
+        import time as _time
+        from ..classifiers.base import IMDB_GENRE_NAMES, TMDB_GENRE_NAMES, normalize_genre_name
+
+        now = _time.monotonic()
+        tmdb_names: list[str] = []
+        tmdb_source = "fallback"
+        if genres_cache["data"] and (now - genres_cache["ts"]) < 21600:
+            tmdb_names = [normalize_genre_name(g["name"]) for g in genres_cache["data"] if g.get("name")]
+            tmdb_source = "tmdb"
+        else:
+            fetched = await tmdb_ref.fetch_genres(language="en-US")
+            if fetched:
+                genres_cache["data"] = fetched
+                genres_cache["ts"] = now
+                tmdb_names = [normalize_genre_name(g["name"]) for g in fetched if g.get("name")]
+                tmdb_source = "tmdb"
+            else:
+                tmdb_names = list(dict.fromkeys(TMDB_GENRE_NAMES.values()))
+
+        # Merge TMDB genres (from API or fallback) and IMDb standard genres with provider attribution
+        merged: dict[str, dict[str, Any]] = {}
+        for name in tmdb_names:
+            if not name:
+                continue
+            key = name.lower()
+            entry = merged.setdefault(key, {"name": name, "providers": []})
+            if "tmdb" not in entry["providers"]:
+                entry["providers"].append("tmdb")
+        for name in IMDB_GENRE_NAMES:
+            norm = normalize_genre_name(name)
+            if not norm:
+                continue
+            key = norm.lower()
+            entry = merged.setdefault(key, {"name": norm, "providers": []})
+            if "imdb" not in entry["providers"]:
+                entry["providers"].append("imdb")
+
+        genres_out = sorted(merged.values(), key=lambda x: x["name"].lower())
+        return {"genres": genres_out, "source": tmdb_source}
+
+    GITHUB_REPO = "merrystar/movarr"
+    _release_cache: dict[str, Any] = {"checked_at": 0.0, "ttl": 0.0, "data": None}
+
+    def _parse_semver(raw: str) -> tuple[int, ...]:
+        cleaned = str(raw or "").strip().lstrip("vV")
+        parts: list[int] = []
+        for seg in cleaned.split("-")[0].split("."):
+            if seg.isdigit():
+                parts.append(int(seg))
+            else:
+                break
+        return tuple(parts)
+
+    async def _check_latest_release(current_version: str) -> dict[str, Any]:
+        now_ts = time.monotonic()
+        cached = _release_cache.get("data")
+        if cached is not None and (now_ts - float(_release_cache.get("checked_at", 0.0))) < float(_release_cache.get("ttl", 0.0)):
+            return dict(cached)
+
+        result: dict[str, Any] = {
+            "latest_version": "",
+            "update_available": False,
+            "release_url": f"https://github.com/{GITHUB_REPO}/releases",
+        }
+        ttl = 900.0  # 15m retry on transient error or pre-release 404
+        try:
+            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"Movarr/{current_version}",
+            }
+            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=3.0)) as resp:
+                if resp.status == 200:
+                    payload = await resp.json()
+                    tag = str(payload.get("tag_name") or "").strip()
+                    html_url = str(payload.get("html_url") or result["release_url"]).strip()
+                    if tag:
+                        cur_t = _parse_semver(current_version)
+                        lat_t = _parse_semver(tag)
+                        result["latest_version"] = tag.lstrip("vV")
+                        result["update_available"] = bool(cur_t and lat_t and lat_t > cur_t)
+                        result["release_url"] = html_url
+                    ttl = 21600.0  # 6 hours cache on success
+        except Exception:
+            pass
+
+        _release_cache["checked_at"] = now_ts
+        _release_cache["ttl"] = ttl
+        _release_cache["data"] = dict(result)
+        return result
+
+    @app.get("/api/about", tags=["System"], summary="Get About & Version Info", response_model=AboutResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_about() -> dict[str, Any]:
+        in_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
+        docker = is_docker_env()
+        env_label = "Docker" if docker else ("Python venv" if in_venv else "Host Python")
+        rel = await _check_latest_release(app.version)
+        return {
+            "version": app.version,
+            "latest_version": rel["latest_version"],
+            "update_available": rel["update_available"],
+            "release_url": rel["release_url"],
+            "github_repo": GITHUB_REPO,
+            "python_version": platform.python_version(),
+            "python_executable": sys.executable,
+            "sqlite_version": sqlite3.sqlite_version,
+            "os": f"{platform.system()} {platform.release()}",
+            "platform": platform.platform(),
+            "architecture": platform.machine(),
+            "environment": env_label,
+            "is_docker": docker,
+            "move_backend": cfg.move_backend,
+            "inbox_dir": str(cfg.torrent_dir),
+            "media_dir": str(cfg.media_dir),
+            "db_file": str(cfg.db_file),
+            "settings_file": str(cfg.settings_file),
+        }
+
+    @app.get("/api/status", tags=["System"], summary="Get System Health Status", response_model=SystemStatusResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_status() -> dict[str, Any]:
+        async def _false() -> bool:
+            return False
+
+        tr_ok, qbit_ok, plex_ok, radarr_ok, sonarr_ok = await asyncio.gather(
+            dl_router.transmission.ping() if settings.integration_enabled("transmission") else _false(),
+            dl_router.qbittorrent.ping() if settings.integration_enabled("qbittorrent") else _false(),
+            ping_plex(cfg, session) if settings.integration_enabled("plex") else _false(),
+            arr.ping("radarr") if settings.integration_enabled("radarr") else _false(),
+            arr.ping("sonarr") if settings.integration_enabled("sonarr") else _false(),
+        )
+        ai_ok = bool(ai.enabled) if ai else False
+        dc_ib = settings.interactive_bots.get("discord", {})
+        dc_ch = str(dc_ib.get("channel_id", "")).strip() or (
+            str(cfg.discord_channel_id) if cfg.discord_channel_id else ""
+        )
+        services: dict[str, bool] = {
+            "TMDB": bool(settings.tmdb_enabled and (cfg.tmdb_read_token or cfg.tmdb_api_key)),
+            "IMDb": bool(settings.imdb_enabled and cfg.omdb_api_key),
+            "AI": ai_ok,
+            "Discord": bool(dc_ib.get("enabled", True) and cfg.discord_bot_token and dc_ch),
+            "Telegram": bool(bot_hub and settings.interactive_bots.get("telegram", {}).get("enabled") and bot_hub.telegram.enabled),
+            "Slack": bool(bot_hub and settings.interactive_bots.get("slack", {}).get("enabled") and bot_hub.slack.enabled),
+            "ntfy": bool(bot_hub and settings.interactive_bots.get("ntfy", {}).get("enabled") and bot_hub.ntfy.enabled),
+        }
+        services.update({
+            "Notifications": notif_mgr.enabled,
+            "Transmission": tr_ok,
+            "qBittorrent": qbit_ok,
+            "Plex": plex_ok,
+            "Radarr": radarr_ok,
+            "Sonarr": sonarr_ok,
+        })
+        rel = await _check_latest_release(app.version)
+        return {
+            "configured": settings.configured,
+            "tracked_items": state.total_count(),
+            "ai_provider": settings.ai_provider,
+            "services": services,
+            "update_available": rel["update_available"],
+            "latest_version": rel["latest_version"],
+            "release_url": rel["release_url"],
+        }
+
+    @app.get("/api/secrets", tags=["Credentials"], summary="Get Masked Credentials Summary", response_model=SecretsResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_secrets() -> dict[str, Any]:
+        return {"secrets": secret_store.masked_summary()}
+
+    @app.put("/api/secrets", tags=["Credentials"], summary="Update Credentials", response_model=SecretsResponse, responses={401: ERROR_RESPONSES[401]})
+    async def put_secrets(body: SecretsUpdateRequest) -> dict[str, Any]:
+        summary = secret_store.update(body.values, body.clear)
+        if bot_hub:
+            await bot_hub.reload_from_settings()
+        log.info("Updated API credentials via WebUI (stored in 0600 secrets.json)")
+        return {"secrets": summary}
+
+    @app.get("/api/ai/models", tags=["AI"], summary="List AI Models", response_model=AIModelsResponse, responses={401: ERROR_RESPONSES[401]})
+    async def list_ai_models(
+        provider: AIProviderName | None = Query(default=None, description="AI provider ID (defaults to active provider)."),
+        base_url: str = Query(default="", description="Optional OpenAI-compatible base URL override."),
+    ) -> dict[str, Any]:
+        prov = (provider or settings.ai_provider).strip().lower()
+        if not ai:
+            raise HTTPException(status_code=503, detail="AI router unavailable")
+        try:
+            models = await ai.list_models(provider_key=prov, base_url_override=base_url.strip())
+            return {"provider": prov, "models": models}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/items", tags=["Items"], summary="List Tracked Items", response_model=ItemsListResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_items(status: ItemStatusFilter = Query(default="all", description="Filter tracked items by status.")) -> dict[str, Any]:
+        settings.reload_if_changed()
+        sf = status.strip().lower()
+        rows = state.list_items(status=None if (not sf or sf == "all") else sf)
+        counts = state.counts()
+        items: list[dict[str, Any]] = []
+        for rec in rows:
+            real_name = str(rec.get("name") or rec["id"])
+            st = str(rec.get("status", "unknown"))
+            suggested_raw = rec.get("suggested")
+            suggested_cat = settings.get_category(suggested_raw) if suggested_raw else None
+            exists_in_torrent = bool(real_name and (cfg.torrent_dir / real_name).exists())
+            dst_raw = rec.get("dst_path") or ""
+            exists_in_media = bool(dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()))
+            needs_reorganize = False
+            reorg_cat_id = ""
+            if st == "moved" and exists_in_media and item_action_handler:
+                owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
+                if owner_cat:
+                    needs_reorganize, _ = compute_expected_dst(
+                        rec,
+                        owner_cat,
+                        cfg.media_dir,
+                        tmdb_language=cfg.tmdb_language,
+                        home_country=settings.home_country,
+                    )
+                    if needs_reorganize:
+                        reorg_cat_id = owner_cat.id
+            items.append({
+                "id": rec["id"],
+                "name": real_name,
+                "status": st,
+                "category": rec.get("category") or "",
+                "suggested_id": suggested_cat.id if suggested_cat else "",
+                "suggested": suggested_cat.name if suggested_cat else (suggested_raw or ""),
+                "locale": rec.get("locale") or "",
+                "matched_title": rec.get("matched_title") or "",
+                "tmdb_id": rec.get("tmdb_id"),
+                "imdb_id": rec.get("imdb_id") or "",
+                "reason": rec.get("reason") or "",
+                "src_path": rec.get("src_path") or "",
+                "dst_path": dst_raw,
+                "updated_at": float(rec.get("updated_at") or 0),
+                "can_classify": bool(
+                    item_action_handler
+                    and ((st != "moved" and exists_in_torrent) or (st == "moved" and exists_in_media))
+                ),
+                "needs_reorganize": needs_reorganize,
+                "reorganize_category_id": reorg_cat_id,
+            })
+        return {
+            "counts": counts,
+            "total": state.total_count(),
+            "items": items,
+            "existing_banner_dismissed": state.get_meta("existing_banner_dismissed") == "1",
+        }
+
+    @app.post("/api/ui/dismiss-existing-banner", tags=["Items"], summary="Dismiss Existing Inbox Banner", response_model=OkResponse, responses={401: ERROR_RESPONSES[401]})
+    async def dismiss_existing_banner() -> dict[str, Any]:
+        state.set_meta("existing_banner_dismissed", "1")
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/action", tags=["Items"], summary="Execute Item Action", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def post_item_action(item_id: str, body: ItemActionRequest) -> dict[str, Any]:
+        if not item_action_handler:
+            raise HTTPException(status_code=503, detail="Item actions are not available")
+        ok, detail = await item_action_handler(item_id.strip(), body.action.strip().lower(), body.category_id.strip())
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        if on_download_added:
+            on_download_added()
+        return {"ok": True, "detail": detail}
+
+    @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record", response_model=OkResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def delete_item_record(item_id: str) -> dict[str, Any]:
+        iid = item_id.strip()
+        rec = state.get_by_id(iid)
+        if not rec:
+            raise HTTPException(status_code=404, detail="Record not found")
+        cleanup_meta_for_record(cfg.media_dir, rec)
+        state.delete_by_id(iid)
+        return {"ok": True, "detail": "Record removed"}
+
+    @app.post("/api/items/bulk-action", tags=["Items"], summary="Execute Bulk Item Action", response_model=BulkActionResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def post_bulk_item_action(body: BulkItemActionRequest) -> dict[str, Any]:
+        act = body.action.strip().lower()
+        cat_id = body.category_id.strip()
+        if act not in ("move", "move_suggested", "reclassify", "undo", "ignore", "delete_records"):
+            raise HTTPException(status_code=400, detail=f"Unknown bulk action: {act}")
+        if act == "move" and not cat_id:
+            raise HTTPException(status_code=400, detail="category_id is required for bulk move")
+        if act != "delete_records" and not item_action_handler:
+            raise HTTPException(status_code=503, detail="Item actions are not available")
+
+        settings.reload_if_changed()
+        seen: set[str] = set()
+        results: list[dict[str, Any]] = []
+        succeeded = 0
+        failed = 0
+
+        for raw_id in body.item_ids:
+            iid = str(raw_id or "").strip()
+            if not iid or iid in seen:
+                continue
+            seen.add(iid)
+
+            # Case 1: Delete history records from SQLite and clean matching .movarr.json entry (never delete media files)
+            if act == "delete_records":
+                rec = state.get_by_id(iid)
+                if rec:
+                    cleanup_meta_for_record(cfg.media_dir, rec)
+                deleted = state.delete_by_id(iid)
+                if deleted:
+                    succeeded += 1
+                    results.append({"id": iid, "ok": True, "detail": "Record removed"})
+                else:
+                    failed += 1
+                    results.append({"id": iid, "ok": False, "detail": "Record not found"})
+                continue
+
+            # Case 2: Move each item to its own suggested category
+            if act == "move_suggested":
+                rec = state.get_by_id(iid)
+                suggested_raw = rec.get("suggested") if rec else ""
+                suggested_cat = settings.get_category(suggested_raw) if suggested_raw else None
+                if not suggested_cat:
+                    failed += 1
+                    results.append({"id": iid, "ok": False, "detail": "No suggested category"})
+                    continue
+                ok, detail = await item_action_handler(iid, "move", suggested_cat.id)
+            # Case 3: Move all selected items to a single target category
+            elif act == "move":
+                ok, detail = await item_action_handler(iid, "move", cat_id)
+            # Case 4: Reclassify selected items via metadata/AI pipeline
+            elif act == "reclassify":
+                ok, detail = await item_action_handler(iid, "reclassify", "")
+            # Case 5: Undo moved items back to Inbox as pending
+            elif act == "undo":
+                ok, detail = await item_action_handler(iid, "undo", "")
+            # Case 6: Ignore all selected items
+            else:
+                ok, detail = await item_action_handler(iid, "ignore", "")
+
+            if ok:
+                succeeded += 1
+            else:
+                failed += 1
+            results.append({"id": iid, "ok": ok, "detail": detail})
+
+        return {
+            "ok": True,
+            "succeeded": succeeded,
+            "failed": failed,
+            "results": results,
+        }
+
+    @app.get("/api/downloads", tags=["Downloads"], summary="List Active Downloads", response_model=DownloadsListResponse, responses={401: ERROR_RESPONSES[401]})
+    async def list_downloads() -> dict[str, Any]:
+        settings.reload_if_changed()
+        settings.apply_runtime_overrides(cfg)
+        items = await dl_router.list_all()
+        return {
+            "enabled": dl_router.enabled,
+            "backends": dl_router.backends_info(),
+            "items": [it.to_dict() for it in items],
+        }
+
+    @app.post("/api/downloads/add", tags=["Downloads"], summary="Add Download (Magnet or .torrent)", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def add_download(request: Request) -> dict[str, Any]:
+        settings.reload_if_changed()
+        settings.apply_runtime_overrides(cfg)
+        ctype = (request.headers.get("content-type") or "").lower()
+        magnet = ""
+        torrent_bytes: bytes | None = None
+        filename = ""
+        backend = ""
+
+        # Case 1: multipart/form-data (.torrent upload or form fields)
+        if "multipart/form-data" in ctype:
+            try:
+                form = await request.form()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Multipart upload unavailable: {exc}") from exc
+            backend = str(form.get("backend") or "").strip()
+            magnet = str(form.get("magnet") or "").strip()
+            upload = form.get("file")
+            if upload is not None and hasattr(upload, "read"):
+                torrent_bytes = await upload.read()
+                filename = str(getattr(upload, "filename", "") or "upload.torrent")
+        # Case 2: JSON payload ({ magnet, torrent_base64, filename, backend })
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid request body: {exc}") from exc
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=400, detail="Expected JSON object")
+            magnet = str(body.get("magnet") or "").strip()
+            backend = str(body.get("backend") or "").strip()
+            filename = str(body.get("filename") or "").strip()
+            b64 = str(body.get("torrent_base64") or "").strip()
+            if b64:
+                try:
+                    torrent_bytes = base64.b64decode(b64)
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"Invalid base64 torrent data: {exc}") from exc
+
+        ok, detail = await dl_router.add_torrent(
+            magnet=magnet,
+            torrent_bytes=torrent_bytes,
+            filename=filename,
+            backend=backend,
+        )
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        if on_download_added:
+            on_download_added()
+        return {"ok": True, "detail": detail}
+
+    @app.post("/api/downloads/{backend}/{item_id}/action", tags=["Downloads"], summary="Control Download Item", response_model=DownloadActionResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def download_action(backend: DownloaderBackendName, item_id: str, body: DownloadActionRequest) -> dict[str, Any]:
+        settings.reload_if_changed()
+        settings.apply_runtime_overrides(cfg)
+        act = body.action.strip().lower()
+        if act == "pause":
+            ok = await dl_router.pause(backend, item_id)
+        elif act == "resume":
+            ok = await dl_router.resume(backend, item_id)
+        elif act == "remove":
+            ok = await dl_router.remove(backend, item_id, delete_files=body.delete_files)
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported download action: {body.action}")
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"Download action '{act}' failed on {backend}")
+        return {"ok": True, "action": act, "backend": backend, "id": item_id}
+
+    @app.post("/api/notifications/test", tags=["Notifications"], summary="Send Test Notification", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def test_notification(body: NotificationTestRequest) -> dict[str, Any]:
+        ok, detail = await notif_mgr.send_test(body.provider)
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        if on_download_added:
+            on_download_added()
+        return {"ok": True, "detail": detail}
+
+    @app.post("/api/bots/{bot_id}/test", tags=["Notifications"], summary="Send Interactive Bot Test", response_model=InteractiveBotTestResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def test_interactive_bot(
+        bot_id: InteractiveBotId,
+        payload: InteractiveBotTestRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        if not bot_hub:
+            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+        overrides = payload.model_dump(exclude_none=True) if payload else None
+        ok, detail, test_token, expires_at = await bot_hub.test_bot(bot_id, overrides=overrides)
+        if not ok:
+            status_code = 404 if detail.startswith("Unknown interactive bot") else 400
+            raise HTTPException(status_code=status_code, detail=detail)
+        return {
+            "ok": True,
+            "detail": detail,
+            "test_token": test_token or None,
+            "expires_at": expires_at or None,
+        }
+
+    @app.get("/api/bots/{bot_id}/test-status", tags=["Notifications"], summary="Check Interactive Bot Test Status", response_model=InteractiveBotTestStatusResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_interactive_bot_test_status(
+        bot_id: InteractiveBotId,
+        token: str = Query(..., min_length=4, description="Single-use test token returned by POST /api/bots/{bot_id}/test."),
+    ) -> dict[str, Any]:
+        if not bot_hub:
+            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+        return bot_hub.get_test_status(bot_id, token)
+
+    @app.post("/api/bots/telegram/detect-chat-id", tags=["Notifications"], summary="Auto-Detect Telegram Chat ID", response_model=TelegramDetectChatIdResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def detect_telegram_chat_id(
+        payload: TelegramDetectChatIdRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        if not bot_hub:
+            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+        token_ov = str(payload.bot_token or "").strip() if payload else ""
+        ok, chat_id, detail = await bot_hub.telegram.detect_chat_id(bot_token_override=token_ov)
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "chat_id": chat_id, "detail": detail}
+
+    @app.post("/api/bots/ntfy/test-ack", tags=["Notifications"], summary="Confirm ntfy Interactive Test Button", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404]})
+    async def confirm_ntfy_interactive_test(
+        token: str = Query(..., min_length=4, description="Single-use 60s test token embedded in the ntfy test action button."),
+    ) -> dict[str, Any]:
+        if not bot_hub:
+            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+        ok, detail = bot_hub.confirm_test_token(token, edited=False)
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "detail": detail}
+
+    @app.get("/api/jobs", tags=["Jobs"], summary="List Maintenance Jobs", response_model=JobsListResponse, responses={401: ERROR_RESPONSES[401]})
+    async def list_jobs(log_limit: int = Query(default=200, ge=1, le=1000, description="Max recent log lines per job.")) -> dict[str, Any]:
+        return {"jobs": job_manager.list_snapshots(log_limit=log_limit)}
+
+    @app.get("/api/jobs/{job_id}", tags=["Jobs"], summary="Get Job Status & Logs", response_model=JobSnapshotModel, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def get_job(job_id: JobIdName, log_limit: int = Query(default=500, ge=1, le=1000, description="Max recent log lines.")) -> dict[str, Any]:
+        snap = job_manager.snapshot_job(job_id, log_limit=log_limit)
+        if not snap:
+            raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+        return snap
+
+    @app.post(
+        "/api/jobs/{job_id}/run",
+        tags=["Jobs"],
+        summary="Run Maintenance Job",
+        description="Start a maintenance job immediately. Pass `dry_run: true` to preview changes without modifying files or DB records.",
+        response_model=JobActionResponse,
+        responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409]},
+    )
+    async def run_job(job_id: JobIdName, body: JobRunRequest | None = None) -> dict[str, Any]:
+        dry_run = bool(body.dry_run) if body else False
+        options = dict(body.options) if body and body.options else None
+        ok, detail = job_manager.start_job(job_id, dry_run=dry_run, options=options)
+        if not ok:
+            status_code = 404 if detail.startswith("Unknown job") else 409
+            raise HTTPException(status_code=status_code, detail=detail)
+        return {"ok": True, "detail": detail, "job": job_manager.snapshot_job(job_id, log_limit=50)}
+
+    @app.post("/api/jobs/{job_id}/stop", tags=["Jobs"], summary="Cancel Running Job", response_model=JobActionResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409]})
+    async def stop_job(job_id: JobIdName) -> dict[str, Any]:
+        ok, detail = job_manager.stop_job(job_id)
+        if not ok:
+            status_code = 404 if detail.startswith("Unknown job") else 409
+            raise HTTPException(status_code=status_code, detail=detail)
+        return {"ok": True, "detail": detail, "job": job_manager.snapshot_job(job_id, log_limit=50)}
+
+    @app.put("/api/jobs/{job_id}/schedule", tags=["Jobs"], summary="Update Job Cron Schedule", response_model=JobActionResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def update_job_schedule(job_id: JobIdName, body: JobScheduleRequest) -> dict[str, Any]:
+        from ..jobs.base import validate_cron_expr
+
+        if not job_manager.get(job_id):
+            raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+        cron_str = (body.cron or "0 3 * * *").strip()
+        ok_cron, cron_err = validate_cron_expr(cron_str)
+        if not ok_cron:
+            raise HTTPException(status_code=400, detail=f"Invalid cron expression: {cron_err}")
+        settings.set_job_schedule(job_id, {
+            "enabled": bool(body.enabled),
+            "cron": cron_str,
+            "notify_policy": (body.notify_policy or "on_changes_or_error").strip(),
+            "options": dict(body.options) if body.options else {},
+        })
+        return {"ok": True, "job": job_manager.snapshot_job(job_id, log_limit=50)}
+
+    @app.get("/api/logs", tags=["Logs"], summary="Get Recent Application Logs", response_model=LogsResponse, responses={401: ERROR_RESPONSES[401]})
+    async def get_logs(limit: int = Query(default=500, ge=1, le=2000, description="Max recent log lines.")) -> dict[str, Any]:
+        return {"logs": LOG_BROADCASTER.snapshot(limit=limit)}
+
+    @app.get("/api/logs/stream", tags=["Logs"], summary="Stream Live Logs (SSE)", responses={401: ERROR_RESPONSES[401]})
+    async def stream_logs() -> StreamingResponse:
+        async def event_gen():
+            loop = asyncio.get_running_loop()
+            q = LOG_BROADCASTER.subscribe(loop)
+            try:
+                for entry in LOG_BROADCASTER.snapshot(limit=500):
+                    yield f"data: {json.dumps(entry, ensure_ascii=False)}\n\n"
+                while True:
+                    try:
+                        entry = await asyncio.wait_for(q.get(), timeout=15.0)
+                        yield f"data: {json.dumps(entry, ensure_ascii=False)}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            except asyncio.CancelledError:
+                pass
+            finally:
+                LOG_BROADCASTER.unsubscribe(loop, q)
+
+        return StreamingResponse(
+            event_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    return app
+
+
+async def start_web_server(
+    cfg: Config,
+    settings: SettingsStore,
+    state: StateStore,
+    session: aiohttp.ClientSession,
+    tr: TransmissionClient,
+    arr: ArrClient,
+    ai: AIDecisionRouter | None = None,
+    secrets: SecretStore | None = None,
+    notifier: NotificationManager | None = None,
+    bot_hub: InteractiveBotHub | None = None,
+    job_manager: JobManager | None = None,
+    item_action_handler: Callable[[str, str, str], Awaitable[tuple[bool, str]]] | None = None,
+    downloader: DownloadClientRouter | None = None,
+    on_download_added: Callable[[], None] | None = None,
+) -> tuple[Any, asyncio.Task[None]]:
+    import uvicorn
+
+    app = create_fastapi_app(
+        cfg,
+        settings,
+        state,
+        session,
+        tr,
+        arr,
+        ai=ai,
+        secrets=secrets,
+        notifier=notifier,
+        bot_hub=bot_hub,
+        job_manager=job_manager,
+        item_action_handler=item_action_handler,
+        downloader=downloader,
+        on_download_added=on_download_added,
+    )
+    uv_config = uvicorn.Config(
+        app,
+        host=cfg.web_ui_host,
+        port=cfg.web_ui_port,
+        log_level="warning",
+        access_log=False,
+    )
+    server = uvicorn.Server(uv_config)
+    task = asyncio.create_task(server.serve())
+    log.info("Movarr FastAPI WebUI & Swagger (/api/docs) listening on http://%s:%d", cfg.web_ui_host, cfg.web_ui_port)
+    return server, task

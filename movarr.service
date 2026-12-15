@@ -1,0 +1,19 @@
+# Example systemd unit for running Movarr in a Python virtual environment.
+# Adjust WorkingDirectory, EnvironmentFile, ExecStart (and optional User) to match your install path.
+
+[Unit]
+Description=Movarr Automated Media Classifier and Mover
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# User=movarr
+WorkingDirectory=/opt/movarr
+EnvironmentFile=/opt/movarr/.env
+ExecStart=/opt/movarr/venv/bin/python /opt/movarr/movarr.py --env-file /opt/movarr/.env
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

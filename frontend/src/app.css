@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+:root {
+  /* Light theme semantic tokens */
+  --app-canvas: #f8fafc;
+  --app-surface: #ffffff;
+  --app-surface-subtle: #f8fafc;
+  --app-surface-muted: #f1f5f9;
+  --app-surface-hover: #e2e8f0;
+  --app-surface-hover-strong: #cbd5e1;
+  --app-border: #cbd5e1;
+  --app-border-subtle: #e2e8f0;
+  --app-ink: #0f172a;
+  --app-ink-secondary: #334155;
+  --app-ink-muted: #64748b;
+  --app-accent: #0284c7;
+  --app-accent-hover: #0369a1;
+  --app-accent-fg: #ffffff;
+  --app-accent-soft: rgba(2, 132, 199, 0.12);
+  --app-accent-ink: #0369a1;
+  --app-success: #16a34a;
+  --app-success-soft: rgba(22, 163, 74, 0.14);
+  --app-success-ink: #15803d;
+  --app-warn-soft: rgba(217, 119, 6, 0.15);
+  --app-warn-ink: #b45309;
+  --app-danger: #e11d48;
+  --app-danger-hover: #be123c;
+  --app-danger-soft: rgba(225, 29, 72, 0.14);
+  --app-danger-ink: #be123c;
+}
+
+.dark {
+  /* Dark theme semantic tokens */
+  --app-canvas: #020617;
+  --app-surface: #0f172a;
+  --app-surface-subtle: #020617;
+  --app-surface-muted: #1e293b;
+  --app-surface-hover: #1e293b;
+  --app-surface-hover-strong: #334155;
+  --app-border: #334155;
+  --app-border-subtle: #1e293b;
+  --app-ink: #f1f5f9;
+  --app-ink-secondary: #cbd5e1;
+  --app-ink-muted: #94a3b8;
+  --app-accent: #38bdf8;
+  --app-accent-hover: #7dd3fc;
+  --app-accent-fg: #020617;
+  --app-accent-soft: rgba(56, 189, 248, 0.16);
+  --app-accent-ink: #7dd3fc;
+  --app-success: #10b981;
+  --app-success-soft: rgba(16, 185, 129, 0.18);
+  --app-success-ink: #34d399;
+  --app-warn-soft: rgba(245, 158, 11, 0.18);
+  --app-warn-ink: #fbbf24;
+  --app-danger: #f43f5e;
+  --app-danger-hover: #e11d48;
+  --app-danger-soft: rgba(244, 63, 94, 0.18);
+  --app-danger-ink: #fb7185;
+}
+
+@theme inline {
+  --color-canvas: var(--app-canvas);
+  --color-surface: var(--app-surface);
+  --color-surface-subtle: var(--app-surface-subtle);
+  --color-surface-muted: var(--app-surface-muted);
+  --color-surface-hover: var(--app-surface-hover);
+  --color-surface-hover-strong: var(--app-surface-hover-strong);
+  --color-line: var(--app-border);
+  --color-line-subtle: var(--app-border-subtle);
+  --color-ink: var(--app-ink);
+  --color-ink-secondary: var(--app-ink-secondary);
+  --color-ink-muted: var(--app-ink-muted);
+  --color-accent: var(--app-accent);
+  --color-accent-hover: var(--app-accent-hover);
+  --color-accent-fg: var(--app-accent-fg);
+  --color-accent-soft: var(--app-accent-soft);
+  --color-accent-ink: var(--app-accent-ink);
+  --color-success: var(--app-success);
+  --color-success-soft: var(--app-success-soft);
+  --color-success-ink: var(--app-success-ink);
+  --color-warn-soft: var(--app-warn-soft);
+  --color-warn-ink: var(--app-warn-ink);
+  --color-danger: var(--app-danger);
+  --color-danger-hover: var(--app-danger-hover);
+  --color-danger-soft: var(--app-danger-soft);
+  --color-danger-ink: var(--app-danger-ink);
+}
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--app-canvas);
+    color: var(--app-ink);
+  }
+  code {
+    background-color: var(--app-surface-muted);
+    color: var(--app-ink-secondary);
+  }
+}
+
+@layer components {
+  .field-input {
+    @apply h-[38px] w-full rounded-lg border border-line bg-surface-subtle px-3 text-sm text-ink placeholder-ink-muted transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .field-textarea {
+    @apply w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-sm text-ink placeholder-ink-muted transition-colors focus:border-accent focus:outline-none;
+  }
+
+  .page-enter {
+    animation: movarr-page-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .toast-bar {
+    animation: movarr-toast-countdown linear forwards;
+  }
+}
+
+@keyframes movarr-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes movarr-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
+  }
+}
