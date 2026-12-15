@@ -277,7 +277,6 @@ def render_destination_path_with_missing(
     *,
     original_language: str | None = None,
     origin_country: list[str] | None = None,
-    country_english: str | None = None,
     year: int | None = None,
     primary_genre: str | None = None,
     tmdb_language: str = "en-US",
@@ -289,29 +288,10 @@ def render_destination_path_with_missing(
         return "", []
 
     def _country_val(fmt: str) -> str:
-        # Priority: explicit origin_country (ISO list) -> explicit country_english -> original_language fallback
-        if origin_country:
+        if origin_country or original_language:
             return resolve_country_folder(
                 original_language,
                 origin_country,
-                country_format=fmt,
-                tmdb_language=tmdb_language,
-                home_country=home_country,
-            )
-        if country_english:
-            norm_en = resolve_folder_to_country(country_english, "english_name") or country_english
-            if fmt == "english_name":
-                return norm_en
-            if fmt == "domestic_foreign":
-                return "Domestic" if norm_en.strip().lower() == home_country.strip().lower() else "Foreign"
-            mapped = resolve_folder_to_country(norm_en, fmt)
-            if mapped:
-                return mapped
-            return norm_en
-        if original_language:
-            return resolve_country_folder(
-                original_language,
-                None,
                 country_format=fmt,
                 tmdb_language=tmdb_language,
                 home_country=home_country,
@@ -364,7 +344,6 @@ def render_destination_path(
     *,
     original_language: str | None = None,
     origin_country: list[str] | None = None,
-    country_english: str | None = None,
     year: int | None = None,
     primary_genre: str | None = None,
     tmdb_language: str = "en-US",
@@ -375,7 +354,6 @@ def render_destination_path(
         template,
         original_language=original_language,
         origin_country=origin_country,
-        country_english=country_english,
         year=year,
         primary_genre=primary_genre,
         tmdb_language=tmdb_language,

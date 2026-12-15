@@ -11,6 +11,7 @@ from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
 from ..core.config import CategoryRule, Config, SettingsStore
 from ..core.media_meta import (
     read_meta,
+    normalize_origin_country,
     record_folder_source,
     record_loose_file_meta,
 )
@@ -246,8 +247,7 @@ class ImportExistingMediaJob(BaseJob):
                                 title=res.matched_title,
                                 original_title=res.original_title,
                                 year=res.year,
-                                country=res.country or (locale or ""),
-                                origin_country=res.origin_country or None,
+                                origin_country=res.origin_country or normalize_origin_country(fallback_country=res.country or (locale or "")) or None,
                                 original_language=res.original_language,
                                 primary_genre=res.primary_genre,
                                 tmdb_id=res.tmdb_id,
@@ -265,8 +265,7 @@ class ImportExistingMediaJob(BaseJob):
                                 title=res.matched_title,
                                 original_title=res.original_title,
                                 year=res.year,
-                                country=res.country or (locale or ""),
-                                origin_country=res.origin_country or None,
+                                origin_country=res.origin_country or normalize_origin_country(fallback_country=res.country or (locale or "")) or None,
                                 original_language=res.original_language,
                                 primary_genre=res.primary_genre,
                                 tmdb_id=res.tmdb_id,

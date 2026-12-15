@@ -396,7 +396,6 @@ async def classify_item(
             cat_obj.folder,
             original_language=top.get("original_language"),
             origin_country=top.get("origin_country"),
-            country_english=country_en,
             year=item_year,
             primary_genre=primary_genre,
             tmdb_language=cfg.tmdb_language,

@@ -44,7 +44,7 @@ def resolve_meta_country(
     tmdb_language: str = "en-US",
     home_country: str = "United States",
 ) -> tuple[list[str], str]:
-    """Extract (origin_country_codes, derived_country_english) from .movarr.json with legacy country fallback."""
+    """Extract (origin_country_codes, derived_country_english) from .movarr.json, falling back to DB locale only when raw fields are absent."""
     from .parser import resolve_country_folder, resolve_folder_to_country
 
     m = meta if isinstance(meta, dict) else {}
@@ -52,20 +52,20 @@ def resolve_meta_country(
     raw_oc = m.get("origin_country") or le.get("origin_country")
     origin_codes = normalize_origin_country(raw_oc if isinstance(raw_oc, (list, tuple)) else None)
     orig_lang = str(m.get("original_language") or le.get("original_language") or "").strip() or None
-    legacy_country = str(m.get("country") or le.get("country") or fallback_locale or "").strip()
 
-    if origin_codes:
+    if origin_codes or orig_lang:
         derived = resolve_country_folder(
             orig_lang,
-            origin_codes,
+            origin_codes or None,
             country_format="english_name",
             tmdb_language=tmdb_language,
             home_country=home_country,
         )
-        return origin_codes, derived or legacy_country
+        return origin_codes, derived
 
-    if legacy_country:
-        norm_en = resolve_folder_to_country(legacy_country, "english_name") or legacy_country
+    db_locale = str(fallback_locale or "").strip()
+    if db_locale:
+        norm_en = resolve_folder_to_country(db_locale, "english_name") or db_locale
         return normalize_origin_country(None, fallback_country=norm_en), norm_en
 
     return [], ""
@@ -174,7 +174,6 @@ def record_folder_source(
     title: str = "",
     original_title: str = "",
     year: int | None = None,
-    country: str = "",
     origin_country: list[str] | None = None,
     original_language: str = "",
     primary_genre: str = "",
@@ -206,7 +205,6 @@ def record_folder_source(
     existing_oc = existing.get("origin_country") if isinstance(existing.get("origin_country"), list) else None
     resolved_oc = normalize_origin_country(
         origin_country if origin_country is not None else existing_oc,
-        fallback_country=country or str(existing.get("country") or ""),
     )
 
     payload: dict[str, Any] = {
@@ -223,8 +221,6 @@ def record_folder_source(
         "imdb_id": imdb_id or existing.get("imdb_id") or "",
         "sources": sources,
     }
-    if not resolved_oc and (country or existing.get("country")):
-        payload["country"] = country or existing.get("country") or ""
     # Preserve loose-file map if somehow co-located
     if isinstance(existing.get("files"), dict) and existing["files"]:
         payload["files"] = existing["files"]
@@ -267,7 +263,6 @@ def record_loose_file_meta(
     title: str = "",
     original_title: str = "",
     year: int | None = None,
-    country: str = "",
     origin_country: list[str] | None = None,
     original_language: str = "",
     primary_genre: str = "",
@@ -281,7 +276,6 @@ def record_loose_file_meta(
     prev_oc = prev_file.get("origin_country") if isinstance(prev_file.get("origin_country"), list) else None
     resolved_oc = normalize_origin_country(
         origin_country if origin_country is not None else prev_oc,
-        fallback_country=country or str(prev_file.get("country") or ""),
     )
     entry: dict[str, Any] = {
         "category_id": category_id,
@@ -297,8 +291,6 @@ def record_loose_file_meta(
         "move_backend": move_backend,
         "moved_at": int(time.time()),
     }
-    if not resolved_oc and country:
-        entry["country"] = country
     effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
@@ -462,7 +454,6 @@ def compute_expected_dst(
             cat.folder,
             original_language=original_language,
             origin_country=origin_country or None,
-            country_english=country,
             year=int(year) if year else None,
             primary_genre=primary_genre,
             tmdb_language=tmdb_language,

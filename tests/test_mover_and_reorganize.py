@@ -461,7 +461,7 @@ class TestMoverAndReorganize(unittest.TestCase):
                         matched_title="Dune: Part Two",
                         year=2024,
                         media_type="movie",
-                        country="United States",
+                        origin_country=["US"],
                         tmdb_id=693134,
                         dest_rel_dir="Movies/United States/2024",
                     )
@@ -473,7 +473,7 @@ class TestMoverAndReorganize(unittest.TestCase):
                     matched_title="Inception",
                     year=2010,
                     media_type="movie",
-                    country="United States",
+                    origin_country=["US"],
                     tmdb_id=27205,
                     dest_rel_dir="Movies/United States/2010",
                 )
@@ -811,14 +811,15 @@ class TestMoverAndReorganize(unittest.TestCase):
             self.assertEqual(meta.get("primary_genre"), "Animation")
             self.assertEqual(meta.get("original_title"), "ヤニねこ")
 
-            # Case 3: AI fallback with country="United States" & locale_code normalization -> NEVER "en-US" for {country}!
+            # Case 3: origin_country normalization -> NEVER "en-US" for {country}!
+            from movarr.core.media_meta import normalize_origin_country
             from movarr.core.parser import render_destination_path
             self.assertEqual(
-                render_destination_path("TV Shows/{country}", country_english="en-US"),
+                render_destination_path("TV Shows/{country}", origin_country=normalize_origin_country(fallback_country="en-US")),
                 "TV Shows/United States",
             )
             self.assertEqual(
-                render_destination_path("TV Shows/{country}", country_english="United States"),
+                render_destination_path("TV Shows/{country}", origin_country=normalize_origin_country(fallback_country="United States")),
                 "TV Shows/United States",
             )
 
@@ -934,7 +935,7 @@ class TestMoverAndReorganize(unittest.TestCase):
                 title="Whiplash",
                 original_title="Whiplash",
                 year=2014,
-                country="United States",
+                origin_country=["US"],
                 original_language="en",
                 primary_genre="Drama",
                 tmdb_id=244786,

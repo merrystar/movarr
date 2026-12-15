@@ -352,9 +352,11 @@ async def move_item_detailed(
     if dest_rel_dir and dest_rel_dir.strip("/"):
         rel_dir = dest_rel_dir.strip("/")
     elif cat.has_path_tokens:
+        from .media_meta import normalize_origin_country
+
         rel_dir = render_destination_path(
             cat.folder,
-            country_english=locale,
+            origin_country=normalize_origin_country(fallback_country=locale or "") or None,
             tmdb_language=cfg.tmdb_language,
         ) or cat.base_folder
     else:

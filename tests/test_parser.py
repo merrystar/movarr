@@ -211,7 +211,7 @@ class TestParser(unittest.TestCase):
         self.assertFalse(has_dot_path_segments("Movies/{country}"))
         self.assertEqual(sanitize_folder_template("../Movies/./{country}/.."), "Movies/{country}")
         self.assertEqual(
-            render_destination_path("../Movies/./{country}/..", country_english="Japan"),
+            render_destination_path("../Movies/./{country}/..", origin_country=["JP"]),
             "Movies/Japan",
         )
 
@@ -377,13 +377,9 @@ class TestParser(unittest.TestCase):
         from movarr.core.media_meta import read_meta, record_folder_source, resolve_meta_country
         from movarr.core.parser import render_destination_path
 
-        # origin_country and explicit country_english must beat original_language fallback (e.g. Cyberpunk: Edgerunners)
+        # origin_country beats original_language fallback (e.g. Cyberpunk: Edgerunners)
         self.assertEqual(
             render_destination_path("Animations/{country}", original_language="en", origin_country=["JP"]),
-            "Animations/Japan",
-        )
-        self.assertEqual(
-            render_destination_path("Animations/{country}", original_language="en", country_english="Japan"),
             "Animations/Japan",
         )
         self.assertEqual(
@@ -391,7 +387,7 @@ class TestParser(unittest.TestCase):
             "Movies/United States",
         )
 
-        # .movarr.json persists origin_country instead of derived country_english, and reads legacy country too
+        # .movarr.json persists raw origin_country + original_language only; DB locale is used only when both are absent
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "Edgerunners"
             folder.mkdir()
@@ -402,22 +398,21 @@ class TestParser(unittest.TestCase):
                 move_backend="local",
                 category_id="Animations",
                 title="Cyberpunk: Edgerunners",
-                country="Japan",
                 origin_country=["JP"],
                 original_language="en",
             )
             meta = read_meta(folder) or {}
             self.assertEqual(meta.get("origin_country"), ["JP"])
+            self.assertEqual(meta.get("original_language"), "en")
             self.assertNotIn("country", meta)
             codes, derived = resolve_meta_country(meta)
             self.assertEqual(codes, ["JP"])
             self.assertEqual(derived, "Japan")
 
-            # Legacy .movarr.json with only 'country' still resolves cleanly
-            legacy = {"country": "United Kingdom", "original_language": "en"}
-            l_codes, l_derived = resolve_meta_country(legacy)
-            self.assertEqual(l_codes, ["GB"])
-            self.assertEqual(l_derived, "United Kingdom")
+            # Empty raw fields fall back to DB locale
+            db_codes, db_derived = resolve_meta_country({}, fallback_locale="United Kingdom")
+            self.assertEqual(db_codes, ["GB"])
+            self.assertEqual(db_derived, "United Kingdom")
 
 
 if __name__ == "__main__":

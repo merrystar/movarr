@@ -433,7 +433,6 @@ class SyncRepairJob(BaseJob):
                                 title=str(entry.get("title") or ""),
                                 original_title=str(entry.get("original_title") or ""),
                                 year=entry.get("year"),
-                                country=str(entry.get("country") or ""),
                                 origin_country=entry.get("origin_country") if isinstance(entry.get("origin_country"), list) else None,
                                 original_language=str(entry.get("original_language") or ""),
                                 primary_genre=str(entry.get("primary_genre") or ""),
