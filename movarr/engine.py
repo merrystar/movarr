@@ -1280,7 +1280,7 @@ class MovarrEngine:
                     imdb_id=str(rec.get("imdb_id") or ""),
                     src_path=str(inbox_target),
                     dst_path="",
-                    reason="Move undone (awaiting manual classification)",
+                    reason="Reverted to Inbox (awaiting manual classification)",
                 )
 
                 if old_rel_dir and self.http_session is not None and self.settings.integration_enabled("plex"):

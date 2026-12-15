@@ -85,6 +85,7 @@ from ..core.media_meta import (
     cleanup_meta_for_record,
     compute_expected_dst,
     is_meta_incomplete,
+    is_meta_unmatched,
     resolve_moved_item_category,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
@@ -943,9 +944,11 @@ def create_fastapi_app(
             needs_reorganize = False
             reorg_cat_id = ""
             incomplete_meta = False
+            unmatched_meta = False
             if st == "moved" and exists_in_media:
                 owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
                 incomplete_meta = is_meta_incomplete(rec, cfg.media_dir, cat=owner_cat)
+                unmatched_meta = is_meta_unmatched(rec, cfg.media_dir, cat=owner_cat)
                 if item_action_handler and owner_cat:
                     needs_reorganize, _ = compute_expected_dst(
                         rec,
@@ -978,6 +981,7 @@ def create_fastapi_app(
                 "needs_reorganize": needs_reorganize,
                 "reorganize_category_id": reorg_cat_id,
                 "incomplete_meta": incomplete_meta,
+                "unmatched_meta": unmatched_meta,
             })
         return {
             "counts": counts,

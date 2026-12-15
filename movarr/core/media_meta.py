@@ -350,7 +350,7 @@ def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
 
 
 def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = None) -> bool:
-    """Return True when a moved item's .movarr.json is missing, flagged incomplete, or lacks TMDB/IMDb IDs."""
+    """Return True when a moved item's .movarr.json is missing or flagged as incomplete (e.g. DB backfill)."""
     if cat is not None and (getattr(cat, "is_adult_category", False) or not getattr(getattr(cat, "tmdb_rule", None), "enabled", True)):
         return False
     dst_raw = str(rec.get("dst_path") or "").strip()
@@ -371,26 +371,53 @@ def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = N
     if not meta:
         return True
 
-    def _missing_ids(entry: dict[str, Any]) -> bool:
-        has_tmdb = bool(entry.get("tmdb_id") or rec.get("tmdb_id"))
-        has_imdb = bool(str(entry.get("imdb_id") or rec.get("imdb_id") or "").strip())
-        return not has_tmdb and not has_imdb
-
     if is_dir:
         sources = meta.get("sources")
         if not isinstance(sources, list) or not sources:
             return True
-        return bool(meta.get("incomplete", False)) or _missing_ids(meta)
+        return bool(meta.get("incomplete", False))
 
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
     if any(isinstance(s, dict) and s.get("name") == name for s in sources):
-        return bool(meta.get("incomplete", False)) or _missing_ids(meta)
+        return bool(meta.get("incomplete", False))
 
     files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
     entry = files_map.get(dst_path.name)
     if not isinstance(entry, dict):
         return True
-    return bool(entry.get("incomplete", False)) or _missing_ids(entry)
+    return bool(entry.get("incomplete", False))
+
+
+def is_meta_unmatched(rec: dict[str, Any], media_dir: Path, cat: Any | None = None) -> bool:
+    """Return True when a moved item in a metadata-enabled category has neither TMDB nor IMDb ID."""
+    if cat is not None and (getattr(cat, "is_adult_category", False) or not getattr(getattr(cat, "tmdb_rule", None), "enabled", True)):
+        return False
+    dst_raw = str(rec.get("dst_path") or "").strip()
+    if not dst_raw:
+        return False
+    dst_path = Path(dst_raw)
+    if not dst_path.exists() and not dst_path.is_symlink():
+        return False
+    try:
+        dst_path.relative_to(media_dir)
+    except ValueError:
+        return False
+
+    name = str(rec.get("name") or "").strip()
+    is_dir = dst_path.is_dir()
+    meta_dir = dst_path if is_dir else dst_path.parent
+    meta = read_meta(meta_dir) or {}
+    entry: dict[str, Any] = meta
+    if not is_dir:
+        sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+        if not any(isinstance(s, dict) and s.get("name") == name for s in sources):
+            files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
+            fe = files_map.get(dst_path.name)
+            entry = fe if isinstance(fe, dict) else {}
+
+    has_tmdb = bool(entry.get("tmdb_id") or rec.get("tmdb_id"))
+    has_imdb = bool(str(entry.get("imdb_id") or rec.get("imdb_id") or "").strip())
+    return not has_tmdb and not has_imdb
 
 
 def resolve_moved_item_category(

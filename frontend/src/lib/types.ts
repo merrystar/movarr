@@ -180,6 +180,7 @@ export interface TrackedItem {
   needs_reorganize?: boolean;
   reorganize_category_id?: string;
   incomplete_meta?: boolean;
+  unmatched_meta?: boolean;
 }
 
 export interface DownloadBackendInfo {

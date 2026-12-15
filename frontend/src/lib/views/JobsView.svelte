@@ -146,6 +146,7 @@
 
   function formatJobOptionLabel(opt: { key: string; label: string }): string {
     if (opt.key === 'incomplete_only') return m.job_opt_incomplete_only();
+    if (opt.key === 'unmatched_only') return m.job_opt_unmatched_only();
     if (opt.key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta();
     if (opt.key === 'overwrite') return m.job_opt_overwrite();
     if (opt.key === 'full_sync') return m.job_opt_full_sync();
@@ -155,6 +156,7 @@
 
   function formatJobOptionTooltip(key: string): string {
     if (key === 'incomplete_only') return m.job_opt_incomplete_only_tip();
+    if (key === 'unmatched_only') return m.job_opt_unmatched_only_tip();
     if (key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta_tip();
     if (key === 'overwrite') return m.job_opt_overwrite_tip();
     if (key === 'full_sync') return m.job_opt_full_sync_tip();

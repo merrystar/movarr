@@ -44,7 +44,7 @@
     pageSize: number;
   }
 
-  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped', 'incomplete_meta']);
+  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped', 'incomplete_meta', 'unmatched_meta']);
   const VALID_SORT_KEYS = new Set<SortKey>(['name', 'destination', 'status', 'updated']);
   const VALID_PAGE_SIZES = new Set([25, 50, 100, 200]);
 
@@ -161,6 +161,7 @@
     { value: 'all', label: m.stat_all_history() },
     { value: 'existing_skipped', label: m.history_filter_existing() },
     { value: 'incomplete_meta', label: m.history_filter_incomplete_meta() },
+    { value: 'unmatched_meta', label: m.history_filter_unmatched_meta() },
   ];
 
   const pageSizeOptions: SelectOption[] = [
@@ -194,6 +195,8 @@
         if (it.status === 'pending') return false;
         if (statusFilter === 'incomplete_meta') {
           if (!it.incomplete_meta) return false;
+        } else if (statusFilter === 'unmatched_meta') {
+          if (!it.unmatched_meta) return false;
         } else if (statusFilter !== 'all' && it.status !== statusFilter) {
           return false;
         }
@@ -825,6 +828,11 @@
                   {#if it.incomplete_meta}
                     <span class="inline-block whitespace-nowrap rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
                       {m.badge_incomplete_meta()}
+                    </span>
+                  {/if}
+                  {#if it.unmatched_meta}
+                    <span class="inline-block whitespace-nowrap rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                      {m.badge_unmatched_meta()}
                     </span>
                   {/if}
                 </div>

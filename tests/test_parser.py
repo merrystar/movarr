@@ -459,7 +459,9 @@ class TestParser(unittest.TestCase):
             )
             self.assertFalse(is_meta_incomplete({"name": "Backfilled", "dst_path": str(backfill_dir)}, Path(td)))
 
-            # Missing TMDB/IMDb IDs mark normal metadata categories incomplete, but exempt adult/non-metadata categories
+            # Missing TMDB/IMDb IDs mark normal metadata categories unmatched (not incomplete), while adult/non-metadata are exempt
+            from movarr.core.media_meta import is_meta_unmatched
+
             unmatched_dir = Path(td) / "Unmatched"
             unmatched_dir.mkdir()
             record_folder_source(
@@ -470,9 +472,10 @@ class TestParser(unittest.TestCase):
                 title="",
                 origin_country=["US"],
             )
-            self.assertTrue(is_meta_incomplete({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=cat))
+            self.assertFalse(is_meta_incomplete({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=cat))
+            self.assertTrue(is_meta_unmatched({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=cat))
             adult_cat = CategoryRule.from_dict({"id": "h", "name": "H", "folder": "H", "tmdb_rule": {"enabled": True, "adult": "only"}})
-            self.assertFalse(is_meta_incomplete({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=adult_cat))
+            self.assertFalse(is_meta_unmatched({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=adult_cat))
 
 
 if __name__ == "__main__":

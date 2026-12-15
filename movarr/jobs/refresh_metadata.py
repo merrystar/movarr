@@ -12,6 +12,7 @@ from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
 from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
     is_meta_incomplete,
+    is_meta_unmatched,
     normalize_origin_country,
     read_meta,
     record_folder_source,
@@ -31,6 +32,11 @@ class RefreshMetadataJob(BaseJob):
             "key": "incomplete_only",
             "label": "Only refresh incomplete metadata items",
             "default": True,
+        },
+        {
+            "key": "unmatched_only",
+            "label": "Only refresh not-matched items (no TMDB/IMDb ID)",
+            "default": False,
         },
     ]
 
@@ -67,6 +73,7 @@ class RefreshMetadataJob(BaseJob):
 
         opts = options or {}
         incomplete_only = bool(opts.get("incomplete_only", True))
+        unmatched_only = bool(opts.get("unmatched_only", False))
         media_dir = self.cfg.media_dir
 
         if not media_dir.is_dir():
@@ -90,14 +97,17 @@ class RefreshMetadataJob(BaseJob):
             cat = resolve_moved_item_category(rec, media_dir, self.settings.categories)
             if not cat or cat.is_adult_category or not cat.tmdb_rule.enabled:
                 continue
-            if incomplete_only and not is_meta_incomplete(rec, media_dir, cat=cat):
-                continue
+            if incomplete_only or unmatched_only:
+                is_inc = is_meta_incomplete(rec, media_dir, cat=cat) if incomplete_only else False
+                is_unm = is_meta_unmatched(rec, media_dir, cat=cat) if unmatched_only else False
+                if not (is_inc or is_unm):
+                    continue
             targets.append((rec, dst_path, cat))
 
         total = len(targets)
         ctx.log(
             "INFO",
-            f"Found {total} tracked item(s) to refresh metadata (incomplete_only={incomplete_only})",
+            f"Found {total} tracked item(s) to refresh metadata (incomplete_only={incomplete_only}, unmatched_only={unmatched_only})",
         )
         ctx.set_progress(0, total, stage="Refreshing", detail="")
 
