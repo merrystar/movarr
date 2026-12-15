@@ -593,6 +593,90 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertTrue((p_tracked / ".plexmatch").is_file())
             self.assertFalse((p_unmanaged / ".plexmatch").exists())
 
+    def test_refresh_metadata_job_clears_incomplete_flag_without_moving(self) -> None:
+        from unittest.mock import patch
+        from movarr.classifiers import Classification
+        from movarr.core.media_meta import is_meta_incomplete, read_meta, record_folder_source
+        from movarr.jobs.base import JobRunContext
+        from movarr.jobs.refresh_metadata import RefreshMetadataJob
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cfg = _make_cfg(d)
+            st = SettingsStore(d / "settings.json")
+            state = StateStore(d / "movarr.db")
+            st.data["categories"] = [
+                {
+                    "id": "cat_anime",
+                    "name": "Animations",
+                    "folder": "Animations/{country}",
+                    "use_country_folder": True,
+                    "tmdb_rule": {"enabled": True, "media_type": "tv", "include_genres": ["Animation"]},
+                }
+            ]
+            st.save()
+
+            item_dir = cfg.media_dir / "Animations" / "Japan" / "Cyberpunk.Edgerunners"
+            item_dir.mkdir(parents=True)
+            (item_dir / "ep01.mkv").write_bytes(b"video")
+            record_folder_source(
+                item_dir,
+                source_name="Cyberpunk.Edgerunners",
+                is_file=False,
+                move_backend="local",
+                category_id="cat_anime",
+                title="Cyberpunk: Edgerunners",
+                tmdb_id=105248,
+                incomplete=True,
+            )
+            state.set(
+                "Cyberpunk.Edgerunners",
+                status="moved",
+                category="Animations/Japan",
+                locale="US",
+                matched_title="Cyberpunk: Edgerunners",
+                tmdb_id=105248,
+                dst_path=str(item_dir),
+            )
+            self.assertTrue(is_meta_incomplete(state.get("Cyberpunk.Edgerunners") or {}, cfg.media_dir))
+
+            class _FakeSession:
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return False
+
+            async def _fake_classify(*args, **kwargs) -> Classification:
+                return Classification(
+                    "auto",
+                    "Case 2 (TMDB)",
+                    category="cat_anime",
+                    locale="JP",
+                    matched_title="Cyberpunk: Edgerunners",
+                    original_title="Cyberpunk: Edgerunners",
+                    year=2022,
+                    media_type="tv",
+                    country="Japan",
+                    origin_country=["JP"],
+                    original_language="en",
+                    primary_genre="Animation",
+                    tmdb_id=105248,
+                )
+
+            job = RefreshMetadataJob(cfg, st, state)
+            ctx = JobRunContext(job.id, echo_to_logger=False)
+            with patch("movarr.jobs.refresh_metadata.aiohttp.ClientSession", return_value=_FakeSession(), create=True), \
+                 patch("movarr.jobs.refresh_metadata.classify_item", side_effect=_fake_classify):
+                res = asyncio.run(job.run(ctx, dry_run=False, options={"incomplete_only": True}))
+
+            self.assertEqual(res["metrics"]["refreshed"], 1)
+            self.assertEqual(res["metrics"]["errors"], 0)
+            self.assertFalse(is_meta_incomplete(state.get("Cyberpunk.Edgerunners") or {}, cfg.media_dir))
+            meta = read_meta(item_dir) or {}
+            self.assertEqual(meta.get("origin_country"), ["JP"])
+            self.assertNotIn("incomplete", meta)
+            self.assertEqual((state.get("Cyberpunk.Edgerunners") or {}).get("locale"), "JP")
+
     def test_import_existing_excludes_adult_and_handles_leading_token_templates(self) -> None:
         from unittest.mock import patch
         from movarr.classifiers import Classification

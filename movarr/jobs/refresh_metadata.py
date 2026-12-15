@@ -112,10 +112,6 @@ class RefreshMetadataJob(BaseJob):
             ai = AIDecisionRouter(self.cfg, self.settings, session)
 
             for idx, (rec, dst_path, cat) in enumerate(targets, start=1):
-                if ctx.is_cancelled():
-                    ctx.log("WARNING", "Refresh Metadata cancelled by user.")
-                    break
-
                 name = str(rec.get("name") or dst_path.name).strip()
                 rel_str = dst_path.relative_to(media_dir).as_posix()
                 ctx.set_progress(idx - 1, total, stage="Refreshing", detail=rel_str)
