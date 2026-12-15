@@ -67,6 +67,7 @@ class SyncArrJob(BaseJob):
         registered_count = 0
         updated_count = 0
         already_ok_count = 0
+        filtered_count = 0
         skipped_count = 0
         error_count = 0
         registered_items: list[dict[str, str]] = []
@@ -98,27 +99,28 @@ class SyncArrJob(BaseJob):
                 if not dst_path.exists() and not dst_path.is_symlink():
                     skipped_count += 1
                     ctx.inc_metric("skipped")
+                    skipped_items.append({"path": name, "case": "Missing on disk", "reason": dst_raw})
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
                 cat = resolve_moved_item_category(rec, self.cfg.media_dir, self.settings.categories)
                 if not cat:
-                    skipped_count += 1
-                    ctx.inc_metric("skipped")
+                    filtered_count += 1
+                    ctx.inc_metric("filtered")
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
                 arr_rule = self.settings.arr_rule_for_category(cat.id)
                 if not arr_rule:
-                    skipped_count += 1
-                    ctx.inc_metric("skipped")
+                    filtered_count += 1
+                    ctx.inc_metric("filtered")
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
                 arr_type, arr_countries = arr_rule
                 if not self.settings.integration_enabled(arr_type):
-                    skipped_count += 1
-                    ctx.inc_metric("skipped")
+                    filtered_count += 1
+                    ctx.inc_metric("filtered")
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
@@ -159,8 +161,8 @@ class SyncArrJob(BaseJob):
                 cat_for_arr.arr_type = arr_type
                 cat_for_arr.arr_countries = list(arr_countries)
                 if not arr.should_register(cat_for_arr, country):
-                    skipped_count += 1
-                    ctx.inc_metric("skipped")
+                    filtered_count += 1
+                    ctx.inc_metric("filtered")
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
@@ -170,6 +172,7 @@ class SyncArrJob(BaseJob):
                 except ValueError:
                     skipped_count += 1
                     ctx.inc_metric("skipped")
+                    skipped_items.append({"path": name, "case": "Outside MEDIA_DIR", "reason": str(arr_target_path)})
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
@@ -293,7 +296,8 @@ class SyncArrJob(BaseJob):
             "INFO",
             f"Summary (dry_run={dry_run}): {registered_count} {'planned' if dry_run else 'registered'}, "
             f"{updated_count} {'path updates planned' if dry_run else 'paths updated'}, "
-            f"{already_ok_count} already up to date, {skipped_count} skipped, {error_count} errors",
+            f"{already_ok_count} already up to date, {filtered_count} filtered out, "
+            f"{skipped_count} skipped, {error_count} errors",
         )
         return {
             "dry_run": dry_run,
@@ -301,6 +305,7 @@ class SyncArrJob(BaseJob):
             "registered": registered_count,
             "updated": updated_count,
             "already_ok": already_ok_count,
+            "filtered": filtered_count,
             "skipped": skipped_count,
             "errors": error_count,
             "moved_items": registered_items,
