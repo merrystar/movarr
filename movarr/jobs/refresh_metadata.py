@@ -288,6 +288,6 @@ class RefreshMetadataJob(BaseJob):
                 "skipped": skipped,
                 "errors": errors,
             },
-            "moved": updated_items[:200],
-            "skipped": skipped_items[:200],
+            "moved_items": updated_items[:200],
+            "skipped_items": skipped_items[:200],
         }

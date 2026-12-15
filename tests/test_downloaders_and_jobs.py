@@ -672,8 +672,8 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertEqual(res["metrics"]["refreshed"], 1)
             self.assertEqual(res["metrics"]["unchanged"], 0)
             self.assertEqual(res["metrics"]["errors"], 0)
-            self.assertIn("country: - → JP", res["moved"][0]["dst"])
-            self.assertIn("meta: incomplete → complete", res["moved"][0]["dst"])
+            self.assertIn("country: - → JP", res["moved_items"][0]["dst"])
+            self.assertIn("meta: incomplete → complete", res["moved_items"][0]["dst"])
             self.assertFalse(is_meta_incomplete(state.get("Cyberpunk.Edgerunners") or {}, cfg.media_dir))
             meta = read_meta(item_dir) or {}
             self.assertEqual(meta.get("origin_country"), ["JP"])
@@ -687,7 +687,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
                 res2 = asyncio.run(job.run(ctx2, dry_run=True, options={"incomplete_only": False}))
             self.assertEqual(res2["metrics"]["refreshed"], 0)
             self.assertEqual(res2["metrics"]["unchanged"], 1)
-            self.assertEqual(res2["moved"], [])
+            self.assertEqual(res2["moved_items"], [])
 
     def test_import_existing_excludes_adult_and_handles_leading_token_templates(self) -> None:
         from unittest.mock import patch
