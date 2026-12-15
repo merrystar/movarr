@@ -123,7 +123,7 @@ class SyncRepairJob(BaseJob):
 
     supports_dry_run = True
     option_flags = [
-        {"key": "full_sync", "label": "Force Full Sync (overwrite already matched DB & .movarr.json entries)", "default": False},
+        {"key": "full_sync", "label": "Force Full Sync (refresh all DB records from .movarr.json)", "default": False},
         {"key": "prune_missing", "label": "Prune DB records missing from disk", "default": False},
     ]
 
@@ -227,7 +227,7 @@ class SyncRepairJob(BaseJob):
                     and isinstance(meta.get("sources"), list)
                     and any(isinstance(s, dict) and s.get("name") == name for s in meta["sources"])
                 )
-                if full_sync or not has_src:
+                if not has_src:
                     if not dry_run:
                         record_folder_source(
                             resolved_path,
@@ -258,7 +258,7 @@ class SyncRepairJob(BaseJob):
                     and isinstance(meta.get("files"), dict)
                     and resolved_path.name in meta["files"]
                 )
-                if full_sync or (not in_sources and not in_files):
+                if not in_sources and not in_files:
                     if not dry_run:
                         record_loose_file_meta(
                             parent,

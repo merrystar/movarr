@@ -401,8 +401,8 @@
 
   "job_opt_overwrite": "Overwrite existing .plexmatch files",
   "job_opt_overwrite_tip": "Rewrite existing .plexmatch files instead of skipping them. Even with 'Re-fetch metadata' enabled, this option must also be checked to update existing .plexmatch files.",
-  "job_opt_full_sync": "Force Full Sync (overwrite already matched DB & .movarr.json entries)",
-  "job_opt_full_sync_tip": "By default only missing or mismatched paths are updated. Enable this to force re-syncing all DB fields (title, country, IDs) from .movarr.json and rewriting .movarr.json records without calling external APIs.",
+  "job_opt_full_sync": "Force Full Sync (refresh all DB records from .movarr.json)",
+  "job_opt_full_sync_tip": "By default only missing or mismatched DB paths are updated. Enable this to force re-syncing all DB fields (title, country, IDs) from .movarr.json without calling external APIs.",
   "job_opt_prune_missing": "Prune DB records missing from disk",
   "job_opt_prune_missing_tip": "Remove moved history entries from movarr.db when the files no longer exist on disk.",
   "jobs_toggle_details_aria": "Toggle details for {name}",
