@@ -670,12 +670,24 @@ class TestDownloadersAndJobs(unittest.TestCase):
                 res = asyncio.run(job.run(ctx, dry_run=False, options={"incomplete_only": True}))
 
             self.assertEqual(res["metrics"]["refreshed"], 1)
+            self.assertEqual(res["metrics"]["unchanged"], 0)
             self.assertEqual(res["metrics"]["errors"], 0)
+            self.assertIn("country: - → JP", res["moved"][0]["dst"])
+            self.assertIn("meta: incomplete → complete", res["moved"][0]["dst"])
             self.assertFalse(is_meta_incomplete(state.get("Cyberpunk.Edgerunners") or {}, cfg.media_dir))
             meta = read_meta(item_dir) or {}
             self.assertEqual(meta.get("origin_country"), ["JP"])
             self.assertNotIn("incomplete", meta)
             self.assertEqual((state.get("Cyberpunk.Edgerunners") or {}).get("locale"), "JP")
+
+            # Re-running with incomplete_only=False reports unchanged=1 and refreshed=0
+            ctx2 = JobRunContext(job.id, echo_to_logger=False)
+            with patch("movarr.jobs.refresh_metadata.aiohttp.ClientSession", return_value=_FakeSession(), create=True), \
+                 patch("movarr.jobs.refresh_metadata.classify_item", side_effect=_fake_classify):
+                res2 = asyncio.run(job.run(ctx2, dry_run=True, options={"incomplete_only": False}))
+            self.assertEqual(res2["metrics"]["refreshed"], 0)
+            self.assertEqual(res2["metrics"]["unchanged"], 1)
+            self.assertEqual(res2["moved"], [])
 
     def test_import_existing_excludes_adult_and_handles_leading_token_templates(self) -> None:
         from unittest.mock import patch

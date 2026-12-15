@@ -102,6 +102,7 @@ class RefreshMetadataJob(BaseJob):
         ctx.set_progress(0, total, stage="Refreshing", detail="")
 
         refreshed = 0
+        unchanged = 0
         skipped = 0
         errors = 0
         updated_items: list[dict[str, str]] = []
@@ -117,6 +118,20 @@ class RefreshMetadataJob(BaseJob):
                 ctx.set_progress(idx - 1, total, stage="Refreshing", detail=rel_str)
 
                 try:
+                    is_dir = dst_path.is_dir()
+                    was_incomplete = is_meta_incomplete(rec, media_dir)
+                    if is_dir:
+                        prev_meta = read_meta(dst_path) or {}
+                    else:
+                        parent_meta = read_meta(dst_path.parent) or {}
+                        parent_sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
+                        if any(isinstance(s, dict) and s.get("name") == name for s in parent_sources):
+                            prev_meta = parent_meta
+                        else:
+                            files_map = parent_meta.get("files") if isinstance(parent_meta.get("files"), dict) else {}
+                            entry_meta = files_map.get(dst_path.name)
+                            prev_meta = entry_meta if isinstance(entry_meta, dict) else {}
+
                     res = await classify_item(dst_path, self.cfg, self.settings, tmdb, ai)
                     has_match = bool(res.tmdb_id or res.imdb_id or res.matched_title or res.origin_country)
                     if not has_match:
@@ -134,8 +149,52 @@ class RefreshMetadataJob(BaseJob):
                     )
                     target_locale = res.locale or (resolved_oc[0] if resolved_oc else None)
 
+                    # Compute concise field-level diff (old -> new)
+                    changes: list[str] = []
+                    old_title = str(prev_meta.get("title") or rec.get("matched_title") or "").strip()
+                    new_title = str(res.matched_title or "").strip()
+                    if old_title != new_title:
+                        changes.append(f"title: {old_title or '-'} → {new_title or '-'}")
+
+                    old_year = prev_meta.get("year")
+                    if old_year != res.year:
+                        changes.append(f"year: {old_year or '-'} → {res.year or '-'}")
+
+                    old_oc = normalize_origin_country(prev_meta.get("origin_country") if isinstance(prev_meta.get("origin_country"), list) else None)
+                    new_oc = resolved_oc or []
+                    if old_oc != new_oc:
+                        changes.append(f"country: {','.join(old_oc) or '-'} → {','.join(new_oc) or '-'}")
+
+                    old_lang = str(prev_meta.get("original_language") or "").strip()
+                    new_lang = str(res.original_language or "").strip()
+                    if old_lang != new_lang:
+                        changes.append(f"lang: {old_lang or '-'} → {new_lang or '-'}")
+
+                    old_tmdb = prev_meta.get("tmdb_id") if prev_meta.get("tmdb_id") is not None else rec.get("tmdb_id")
+                    if old_tmdb != res.tmdb_id:
+                        changes.append(f"tmdb: {old_tmdb or '-'} → {res.tmdb_id or '-'}")
+
+                    old_imdb = str(prev_meta.get("imdb_id") or rec.get("imdb_id") or "").strip()
+                    new_imdb = str(res.imdb_id or "").strip()
+                    if old_imdb != new_imdb:
+                        changes.append(f"imdb: {old_imdb or '-'} → {new_imdb or '-'}")
+
+                    old_db_locale = str(rec.get("locale") or "").strip()
+                    new_db_locale = str(target_locale or "").strip()
+                    if old_db_locale != new_db_locale and not any(c.startswith("country:") for c in changes):
+                        changes.append(f"locale: {old_db_locale or '-'} → {new_db_locale or '-'}")
+
+                    if was_incomplete:
+                        changes.append("meta: incomplete → complete")
+
+                    if not changes:
+                        unchanged += 1
+                        ctx.inc_metric("unchanged")
+                        ctx.log("INFO", f"[UNCHANGED] {rel_str}")
+                        ctx.set_progress(idx, total, stage="Refreshing", detail=rel_str)
+                        continue
+
                     if not dry_run:
-                        is_dir = dst_path.is_dir()
                         if is_dir:
                             record_folder_source(
                                 dst_path,
@@ -204,10 +263,11 @@ class RefreshMetadataJob(BaseJob):
                         )
 
                     refreshed += 1
-                    ctx.inc_metric("refreshed")
+                    ctx.inc_metric("planned" if dry_run else "refreshed")
                     tag = "PLAN" if dry_run else "REFRESHED"
-                    updated_items.append({"src": rel_str, "dst": res.matched_title or rel_str, "reason": res.reason})
-                    ctx.log("INFO", f"[{tag}] {rel_str} -> {res.matched_title or name} ({res.reason})")
+                    diff_str = " · ".join(changes)
+                    updated_items.append({"src": rel_str, "dst": diff_str, "reason": res.reason})
+                    ctx.log("INFO", f"[{tag}] {rel_str} | {diff_str} ({res.reason})")
                 except Exception as exc:
                     errors += 1
                     ctx.inc_metric("errors")
@@ -217,12 +277,14 @@ class RefreshMetadataJob(BaseJob):
                 await asyncio.sleep(0)
 
         mode_lbl = "Dry-run complete" if dry_run else "Refresh Metadata complete"
-        summary = f"{mode_lbl}: {refreshed} refreshed, {skipped} skipped, {errors} errors"
+        change_lbl = "planned" if dry_run else "refreshed"
+        summary = f"{mode_lbl}: {refreshed} {change_lbl}, {unchanged} unchanged, {skipped} skipped, {errors} errors"
         return {
             "summary": summary,
             "metrics": {
                 "scanned": total,
                 "refreshed": refreshed,
+                "unchanged": unchanged,
                 "skipped": skipped,
                 "errors": errors,
             },
