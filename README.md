@@ -48,6 +48,16 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
 
 ![Maintenance Jobs](docs/images/screenshot-jobs.png)
 
+## Installation
+
+See the **[Quickstart & Setup Guide](docs/QUICKSTART.md#1-installation)** for full installation instructions:
+
+- **Docker Compose (Recommended)** — multi-arch `ghcr.io/merrystar/movarr:latest` image (`linux/amd64`, `linux/arm64`)
+- **Python Virtual Environment** — Linux / macOS / Windows (with prebuilt `movarr-static.tar.gz` release bundle or self-build)
+- **Linux `systemd` Service** — ready-to-use [`movarr.service`](movarr.service) unit file
+
+Once running, open **`http://localhost:8787`** for the first-launch **Setup Wizard** and **`http://localhost:8787/api/docs`** for OpenAPI documentation.
+
 ## Key Features
 
 | Area | Highlights |
@@ -59,6 +69,17 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
 | **Bots & Notifications** | Interactive classification & magnet/`.torrent` ingestion via **Discord**, **Telegram**, **Slack**, and **ntfy**; plus one-way push alerts via **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, and **Slack**. |
 | **Media Stack** | **Transmission & qBittorrent** (including v5.2+ stateless API key auth), **Plex** partial scans & TV subfolder location sync, and **Radarr / Sonarr** v3 auto-registration (which also lets **Bazarr** fetch subtitles — Movarr has no direct Bazarr integration). |
 | **Modern WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, Setup Wizard, session cookie auth, Auto/Light/Dark theme, **English & Korean** i18n, and OpenAPI docs at `/api/docs`. |
+
+## Move Backends
+
+Different self-hosted storage topologies need different move mechanics. Movarr abstracts file movement behind pluggable **Move Backends** (`MOVE_BACKEND`) so scanning, classification, `.movarr.json` tracking, and one-click Undo work identically regardless of how your storage is wired:
+
+| `MOVE_BACKEND` | How It Moves | Best For |
+|---|---|---|
+| **`local`** | Atomic same-volume rename (`os.replace`), with verified copy-then-delete across filesystems | Single server or Docker single parent mount |
+| **`symlink`** | Keeps Inbox originals untouched and creates per-file relative symlinks in `MEDIA_DIR` | Private tracker seeding alongside a clean Plex library |
+| **`ssh_linux`** | Executes remote `mv` over SSH directly on the NAS (zero network copy overhead) | Linux NAS + separate Linux media server |
+| **`ssh_windows`** | Runs remote PowerShell `Move-Item` + NTFS inherited ACL repair over SSH (instant moves even for 50 GB remuxes) | Windows SMB/NFS NAS + Linux LXC / Docker media server |
 
 ## Real-World Use Cases
 
@@ -117,56 +138,6 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
   3. Made a mistake? Use **Undo** or **Reclassify** anytime in the WebUI History.
 
 </details>
-
-## Quick Start
-
-### Docker Compose (Recommended)
-
-```yaml
-services:
-  movarr:
-    image: ghcr.io/merrystar/movarr:latest
-    container_name: movarr
-    restart: unless-stopped
-    ports:
-      - "8787:8787"
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
-      - INBOX_DIR=/data/inbox
-      - MEDIA_DIR=/data/media
-      - MOVE_BACKEND=local
-      - WEB_UI_PUBLIC_URL=http://localhost:8787
-    volumes:
-      - ./config:/config
-      - /mnt/storage:/data   # Single parent mount containing both inbox/ and media/
-```
-
-```bash
-docker compose up -d
-```
-
-### Python Virtual Environment
-
-```bash
-python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
-# Web UI: fetch the prebuilt bundle from the latest release (extracts into movarr/static)
-curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
-# ...or build it yourself with Node.js 22+: (cd frontend && npm ci && npm run build)
-cp .env.example .env
-chmod 600 .env
-# Edit INBOX_DIR and MEDIA_DIR in .env, then run:
-./venv/bin/python movarr.py
-```
-
-For Linux background service setup with `movarr.service` (systemd), see **[docs/QUICKSTART.md](docs/QUICKSTART.md#option-b-python-virtual-environment-linux--macos--windows)**.
-
-The web UI bundle (`movarr/static`) is not checked into git: the Docker image builds it, and every release ships it as `movarr-static.tar.gz`. If you run from a `main` checkout instead of a release, build it yourself.
-
-Open WebUI at **`http://localhost:8787`** (Setup Wizard runs on first launch) and API docs at **`http://localhost:8787/api/docs`**. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** for full setup details.
 
 ## CLI Options
 

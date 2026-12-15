@@ -48,6 +48,16 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 
 ![유지보수 작업](docs/images/screenshot-jobs-ko.png)
 
+## 설치
+
+자세한 설치 방법은 [**빠른 시작 및 설정 가이드**](docs/QUICKSTART.ko.md#1-%EC%84%A4%EC%B9%98)를 참고하세요.
+
+- **Docker Compose (추천)** — 멀티아키텍처 `ghcr.io/merrystar/movarr:latest` 이미지 (`linux/amd64`, `linux/arm64`)
+- **Python 가상환경** — Linux / macOS / Windows (릴리스 첨부 `movarr-static.tar.gz` 번들 또는 직접 빌드)
+- **Linux `systemd` 서비스** — 바로 사용할 수 있는 [`movarr.service`](movarr.service) 유닛 파일 포함
+
+실행 후 브라우저에서 **`http://localhost:8787`**을 열면 첫 실행 **초기 설정 마법사**가 시작되며, API 문서는 **`http://localhost:8787/api/docs`**에서 확인할 수 있습니다.
+
 ## 주요 기능
 
 | 영역 | 핵심 기능 |
@@ -59,6 +69,17 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 | **봇 및 알림** | **Discord**, **Telegram**, **Slack**, **ntfy** 인터랙티브 분류 버튼 및 마그넷/`.torrent` 추가; **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, **Slack** 단방향 푸시 알림 |
 | **미디어 스택 연동** | **Transmission & qBittorrent**(v5.2+ 무상태 API 키 인증 지원), **Plex** 부분 스캔 및 TV 하위 폴더 위치 동기화, **Radarr / Sonarr** v3 자동 등록(이를 통해 **Bazarr** 자막 연동 — Bazarr와 직접 연동하지는 않음) |
 | **모던 WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, 초기 설정 마법사, 세션 쿠키 인증, 자동/라이트/다크 테마, **영어 & 한국어** 다국어, `/api/docs` OpenAPI 문서 |
+
+## 이동 백엔드 (Move Backends)
+
+셀프호스팅 저장소 구성은 환경마다 다릅니다. Movarr는 파일 이동 방식을 플러그형 **Move Backend**(`MOVE_BACKEND`)로 분리해, 저장소가 어떻게 연결되어 있든 스캔·분류·`.movarr.json` 추적·원클릭 되돌리기가 동일하게 동작합니다.
+
+| `MOVE_BACKEND` | 이동 방식 | 추천 환경 |
+|---|---|---|
+| **`local`** | 동일 볼륨 즉시 원자적 이동(`os.replace`), 다른 파일시스템 간 무결성 검증 복사 후 삭제 | 단일 서버 · Docker 단일 상위 마운트 |
+| **`symlink`** | Inbox 원본은 그대로 두고 `MEDIA_DIR`에 파일별 상대 심볼릭 링크 생성 | 프라이빗 트래커 시딩 유지 + 깔끔한 Plex 라이브러리 |
+| **`ssh_linux`** | NAS에 SSH로 접속해 원격 볼륨 내 즉시 `mv` 실행 (네트워크 복사 트래픽 0) | Linux NAS + 별도 Linux 미디어 서버 |
+| **`ssh_windows`** | SSH + PowerShell `Move-Item` 즉시 이동 + NTFS 상속 권한(ACL) 자동 복구 (50GB 리먹스도 즉시 이동) | Windows SMB/NFS NAS + Linux LXC / Docker 미디어 서버 |
 
 ## 실전 활용법
 
@@ -117,56 +138,6 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
   3. 잘못 분류했더라도 WebUI 기록 탭에서 언제든 **되돌리기**(Undo)하거나 **재분류**할 수 있습니다.
 
 </details>
-
-## 빠른 시작
-
-### Docker Compose (추천)
-
-```yaml
-services:
-  movarr:
-    image: ghcr.io/merrystar/movarr:latest
-    container_name: movarr
-    restart: unless-stopped
-    ports:
-      - "8787:8787"
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
-      - INBOX_DIR=/data/inbox
-      - MEDIA_DIR=/data/media
-      - MOVE_BACKEND=local
-      - WEB_UI_PUBLIC_URL=http://localhost:8787
-    volumes:
-      - ./config:/config
-      - /mnt/storage:/data   # inbox/와 media/를 함께 담는 단일 상위 마운트
-```
-
-```bash
-docker compose up -d
-```
-
-### Python 가상환경
-
-```bash
-python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
-# 웹 UI: 최신 릴리스의 빌드된 번들을 받아 풉니다 (movarr/static에 풀림)
-curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
-# ...또는 Node.js 22+로 직접 빌드: (cd frontend && npm ci && npm run build)
-cp .env.example .env
-chmod 600 .env
-# .env에서 INBOX_DIR와 MEDIA_DIR를 설정한 뒤 실행:
-./venv/bin/python movarr.py
-```
-
-Linux에서 `movarr.service`를 사용해 systemd 백그라운드 서비스로 등록하는 방법은 [**docs/QUICKSTART.ko.md**](docs/QUICKSTART.ko.md)를 참고하세요.
-
-웹 UI 번들(`movarr/static`)은 git에 넣지 않습니다. Docker 이미지는 빌드 중에 직접 만들고, 릴리스마다 `movarr-static.tar.gz`로 첨부됩니다. 릴리스가 아닌 `main`을 그대로 받아 실행한다면 직접 빌드하세요.
-
-브라우저에서 `http://localhost:8787`을 열면 첫 실행 **초기 설정 마법사**가 시작되며, API 문서는 `http://localhost:8787/api/docs`에서 확인할 수 있습니다. 자세한 설정은 [**docs/QUICKSTART.ko.md**](docs/QUICKSTART.ko.md)를 참고하세요.
 
 ## CLI 옵션
 
