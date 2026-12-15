@@ -426,7 +426,7 @@ class TestParser(unittest.TestCase):
             self.assertTrue(rule.matches("tv", ["Drama"], ["JP", "GB"], False))
             self.assertFalse(rule.matches("tv", ["Drama"], ["JP", "KR"], False))
 
-            cat = CategoryRule.from_dict({"id": "c1", "name": "Movies", "folder": "Movies/{country}", "arr_type": "radarr", "arr_countries": ["United States", "United Kingdom"]})
+            cat = CategoryRule.from_dict({"id": "c1", "name": "Movies", "folder": "Movies/{country}", "arr_type": "radarr", "arr_countries": ["United States", "United Kingdom"], "tmdb_rule": {"enabled": True, "media_type": "movie"}})
             self.assertEqual(cat.arr_countries, ["US", "GB"])
             self.assertTrue(ArrClient.should_register(cat, ["JP", "US"]))
             self.assertFalse(ArrClient.should_register(cat, ["JP"]))
