@@ -16,6 +16,7 @@ from ..core.media_meta import (
     read_meta,
     record_folder_source,
     record_loose_file_meta,
+    resolve_meta_country,
     resolve_moved_item_category,
 )
 from ..core.mover import (
@@ -239,7 +240,12 @@ class ReorganizeMediaJob(BaseJob):
         original_title = str(local_meta.get("original_title") or "").strip()
         raw_year = local_meta.get("year")
         year = int(raw_year) if isinstance(raw_year, (int, float)) or (isinstance(raw_year, str) and raw_year.isdigit()) else None
-        country = str(local_meta.get("country") or (db_row.get("locale") if db_row else "") or "").strip()
+        origin_country, country = resolve_meta_country(
+            local_meta,
+            fallback_locale=str(db_row.get("locale") if db_row else ""),
+            tmdb_language=self.cfg.tmdb_language,
+            home_country=self.settings.home_country,
+        )
         original_language = str(local_meta.get("original_language") or "").strip()
         primary_genre = str(local_meta.get("primary_genre") or "").strip()
         tmdb_id = local_meta.get("tmdb_id") if local_meta.get("tmdb_id") is not None else (db_row.get("tmdb_id") if db_row else None)
@@ -254,6 +260,7 @@ class ReorganizeMediaJob(BaseJob):
             dest_rel_dir, missing_toks = render_destination_path_with_missing(
                 cat.folder,
                 original_language=original_language or None,
+                origin_country=origin_country or None,
                 country_english=country or None,
                 year=year,
                 primary_genre=primary_genre or None,
@@ -289,6 +296,7 @@ class ReorganizeMediaJob(BaseJob):
             year=year,
             media_type=media_type,
             country=country,
+            origin_country=origin_country,
             original_language=original_language,
             primary_genre=primary_genre,
             tmdb_id=tmdb_id,
@@ -501,6 +509,7 @@ class ReorganizeMediaJob(BaseJob):
                                 original_title=res.original_title,
                                 year=res.year,
                                 country=res.country or (target_locale or ""),
+                                origin_country=res.origin_country or None,
                                 original_language=res.original_language,
                                 primary_genre=res.primary_genre,
                                 tmdb_id=res.tmdb_id,
@@ -520,6 +529,7 @@ class ReorganizeMediaJob(BaseJob):
                             original_title=res.original_title,
                             year=res.year,
                             country=res.country or (target_locale or ""),
+                            origin_country=res.origin_country or None,
                             original_language=res.original_language,
                             primary_genre=res.primary_genre,
                             tmdb_id=res.tmdb_id,

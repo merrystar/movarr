@@ -289,7 +289,8 @@ def render_destination_path_with_missing(
         return "", []
 
     def _country_val(fmt: str) -> str:
-        if original_language or origin_country:
+        # Priority: explicit origin_country (ISO list) -> explicit country_english -> original_language fallback
+        if origin_country:
             return resolve_country_folder(
                 original_language,
                 origin_country,
@@ -307,6 +308,14 @@ def render_destination_path_with_missing(
             if mapped:
                 return mapped
             return norm_en
+        if original_language:
+            return resolve_country_folder(
+                original_language,
+                None,
+                country_format=fmt,
+                tmdb_language=tmdb_language,
+                home_country=home_country,
+            )
         return ""
 
     def _lang_val() -> str:

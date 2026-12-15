@@ -373,6 +373,52 @@ class TestParser(unittest.TestCase):
             ["시간을달리는소녀"],
         )
 
+    def test_origin_country_priority_and_meta_storage(self) -> None:
+        from movarr.core.media_meta import read_meta, record_folder_source, resolve_meta_country
+        from movarr.core.parser import render_destination_path
+
+        # origin_country and explicit country_english must beat original_language fallback (e.g. Cyberpunk: Edgerunners)
+        self.assertEqual(
+            render_destination_path("Animations/{country}", original_language="en", origin_country=["JP"]),
+            "Animations/Japan",
+        )
+        self.assertEqual(
+            render_destination_path("Animations/{country}", original_language="en", country_english="Japan"),
+            "Animations/Japan",
+        )
+        self.assertEqual(
+            render_destination_path("Movies/{country}", original_language="en"),
+            "Movies/United States",
+        )
+
+        # .movarr.json persists origin_country instead of derived country_english, and reads legacy country too
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "Edgerunners"
+            folder.mkdir()
+            record_folder_source(
+                folder,
+                source_name="Edgerunners",
+                is_file=False,
+                move_backend="local",
+                category_id="Animations",
+                title="Cyberpunk: Edgerunners",
+                country="Japan",
+                origin_country=["JP"],
+                original_language="en",
+            )
+            meta = read_meta(folder) or {}
+            self.assertEqual(meta.get("origin_country"), ["JP"])
+            self.assertNotIn("country", meta)
+            codes, derived = resolve_meta_country(meta)
+            self.assertEqual(codes, ["JP"])
+            self.assertEqual(derived, "Japan")
+
+            # Legacy .movarr.json with only 'country' still resolves cleanly
+            legacy = {"country": "United Kingdom", "original_language": "en"}
+            l_codes, l_derived = resolve_meta_country(legacy)
+            self.assertEqual(l_codes, ["GB"])
+            self.assertEqual(l_derived, "United Kingdom")
+
 
 if __name__ == "__main__":
     unittest.main()

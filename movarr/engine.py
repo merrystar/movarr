@@ -23,6 +23,7 @@ from .core.media_meta import (
     record_folder_source,
     record_loose_file_meta,
     remove_folder_source,
+    resolve_meta_country,
     resolve_moved_item_category,
 )
 from .core.mover import (
@@ -476,6 +477,7 @@ class MovarrEngine:
                     year=result.year,
                     media_type=result.media_type,
                     country=result.country,
+                    origin_country=result.origin_country,
                     original_language=result.original_language,
                     primary_genre=result.primary_genre,
                     tmdb_id=result.tmdb_id,
@@ -519,6 +521,7 @@ class MovarrEngine:
         year: int | None = None,
         media_type: str = "",
         country: str = "",
+        origin_country: list[str] | None = None,
         original_language: str = "",
         primary_genre: str = "",
         tmdb_id: int | None = None,
@@ -599,6 +602,7 @@ class MovarrEngine:
                     original_title=original_title,
                     year=year,
                     country=country or (locale or ""),
+                    origin_country=origin_country,
                     original_language=original_language,
                     primary_genre=primary_genre,
                     tmdb_id=tmdb_id,
@@ -616,6 +620,7 @@ class MovarrEngine:
                     original_title=original_title,
                     year=year,
                     country=country or (locale or ""),
+                    origin_country=origin_country,
                     original_language=original_language,
                     primary_genre=primary_genre,
                     tmdb_id=tmdb_id,
@@ -850,11 +855,19 @@ class MovarrEngine:
         probe_lang = str(meta_probe.get("original_language") or loose_probe.get("original_language") or "").strip() or None
         probe_genre = str(meta_probe.get("primary_genre") or loose_probe.get("primary_genre") or "").strip() or None
         probe_orig_title = str(meta_probe.get("original_title") or loose_probe.get("original_title") or "").strip()
-        locale = str(meta_probe.get("country") or loose_probe.get("country") or rec.get("locale") or "").strip() or None
+        probe_origin_country, locale_str = resolve_meta_country(
+            meta_probe,
+            loose_entry=loose_probe,
+            fallback_locale=str(rec.get("locale") or ""),
+            tmdb_language=self.cfg.tmdb_language,
+            home_country=self.settings.home_country,
+        )
+        locale = locale_str or None
         if cat.has_path_tokens:
             new_rel_dir = render_destination_path(
                 cat.folder,
                 original_language=probe_lang,
+                origin_country=probe_origin_country or None,
                 country_english=locale,
                 year=int(probe_year) if probe_year else None,
                 primary_genre=probe_genre,
@@ -935,6 +948,7 @@ class MovarrEngine:
                             original_title=probe_orig_title,
                             year=year,
                             country=str(locale or ""),
+                            origin_country=probe_origin_country or None,
                             original_language=probe_lang or "",
                             primary_genre=probe_genre or "",
                             tmdb_id=tmdb_id,
@@ -952,6 +966,7 @@ class MovarrEngine:
                             original_title=probe_orig_title,
                             year=year,
                             country=str(locale or ""),
+                            origin_country=probe_origin_country or None,
                             original_language=probe_lang or "",
                             primary_genre=probe_genre or "",
                             tmdb_id=tmdb_id,
@@ -1076,6 +1091,7 @@ class MovarrEngine:
                             original_title=probe_orig_title,
                             year=year,
                             country=str(locale or ""),
+                            origin_country=probe_origin_country or None,
                             original_language=probe_lang or "",
                             primary_genre=probe_genre or "",
                             tmdb_id=tmdb_id,
@@ -1093,6 +1109,7 @@ class MovarrEngine:
                             original_title=probe_orig_title,
                             year=year,
                             country=str(locale or ""),
+                            origin_country=probe_origin_country or None,
                             original_language=probe_lang or "",
                             primary_genre=probe_genre or "",
                             tmdb_id=tmdb_id,
@@ -1321,6 +1338,7 @@ class MovarrEngine:
                         original_title=res.original_title,
                         year=res.year,
                         country=country_val,
+                        origin_country=res.origin_country or None,
                         original_language=res.original_language,
                         primary_genre=res.primary_genre,
                         tmdb_id=res.tmdb_id,
@@ -1341,6 +1359,7 @@ class MovarrEngine:
                             original_title=res.original_title,
                             year=res.year,
                             country=country_val,
+                            origin_country=res.origin_country or None,
                             original_language=res.original_language,
                             primary_genre=res.primary_genre,
                             tmdb_id=res.tmdb_id,
@@ -1357,6 +1376,7 @@ class MovarrEngine:
                             original_title=res.original_title,
                             year=res.year,
                             country=country_val,
+                            origin_country=res.origin_country or None,
                             original_language=res.original_language,
                             primary_genre=res.primary_genre,
                             tmdb_id=res.tmdb_id,

@@ -14,6 +14,63 @@ log = logging.getLogger("movarr")
 MOVARR_META_FILENAME = ".movarr.json"
 
 
+def normalize_origin_country(
+    raw: list[str] | tuple[str, ...] | None = None,
+    *,
+    fallback_country: str = "",
+) -> list[str]:
+    """Normalize ISO origin_country codes, deriving from fallback_country name when needed."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        code = str(item or "").strip().upper()
+        if code and code not in seen:
+            seen.add(code)
+            out.append(code)
+    if not out and fallback_country:
+        from .parser import resolve_folder_to_country
+
+        iso = resolve_folder_to_country(fallback_country, "iso_code")
+        if iso:
+            out.append(iso.upper())
+    return out
+
+
+def resolve_meta_country(
+    meta: dict[str, Any] | None,
+    *,
+    loose_entry: dict[str, Any] | None = None,
+    fallback_locale: str = "",
+    tmdb_language: str = "en-US",
+    home_country: str = "United States",
+) -> tuple[list[str], str]:
+    """Extract (origin_country_codes, derived_country_english) from .movarr.json with legacy country fallback."""
+    from .parser import resolve_country_folder, resolve_folder_to_country
+
+    m = meta if isinstance(meta, dict) else {}
+    le = loose_entry if isinstance(loose_entry, dict) else {}
+    raw_oc = m.get("origin_country") or le.get("origin_country")
+    origin_codes = normalize_origin_country(raw_oc if isinstance(raw_oc, (list, tuple)) else None)
+    orig_lang = str(m.get("original_language") or le.get("original_language") or "").strip() or None
+    legacy_country = str(m.get("country") or le.get("country") or fallback_locale or "").strip()
+
+    if origin_codes:
+        derived = resolve_country_folder(
+            orig_lang,
+            origin_codes,
+            country_format="english_name",
+            tmdb_language=tmdb_language,
+            home_country=home_country,
+        )
+        return origin_codes, derived or legacy_country
+
+    if legacy_country:
+        norm_en = resolve_folder_to_country(legacy_country, "english_name") or legacy_country
+        return normalize_origin_country(None, fallback_country=norm_en), norm_en
+
+    return [], ""
+
+
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> bool:
     tmp_path = path.parent / f".{path.name}.tmp.{os.getpid()}"
     payload_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
@@ -118,6 +175,7 @@ def record_folder_source(
     original_title: str = "",
     year: int | None = None,
     country: str = "",
+    origin_country: list[str] | None = None,
     original_language: str = "",
     primary_genre: str = "",
     tmdb_id: int | None = None,
@@ -145,6 +203,12 @@ def record_folder_source(
         entry["sidecars"] = clean_sidecars
     sources.append(entry)
 
+    existing_oc = existing.get("origin_country") if isinstance(existing.get("origin_country"), list) else None
+    resolved_oc = normalize_origin_country(
+        origin_country if origin_country is not None else existing_oc,
+        fallback_country=country or str(existing.get("country") or ""),
+    )
+
     payload: dict[str, Any] = {
         "version": 1,
         "category_id": category_id or existing.get("category_id") or "",
@@ -152,13 +216,15 @@ def record_folder_source(
         "title": title or existing.get("title") or "",
         "original_title": original_title or existing.get("original_title") or "",
         "year": year if year is not None else existing.get("year"),
-        "country": country or existing.get("country") or "",
+        "origin_country": resolved_oc,
         "original_language": original_language or existing.get("original_language") or "",
         "primary_genre": primary_genre or existing.get("primary_genre") or "",
         "tmdb_id": tmdb_id if tmdb_id is not None else existing.get("tmdb_id"),
         "imdb_id": imdb_id or existing.get("imdb_id") or "",
         "sources": sources,
     }
+    if not resolved_oc and (country or existing.get("country")):
+        payload["country"] = country or existing.get("country") or ""
     # Preserve loose-file map if somehow co-located
     if isinstance(existing.get("files"), dict) and existing["files"]:
         payload["files"] = existing["files"]
@@ -202,6 +268,7 @@ def record_loose_file_meta(
     original_title: str = "",
     year: int | None = None,
     country: str = "",
+    origin_country: list[str] | None = None,
     original_language: str = "",
     primary_genre: str = "",
     tmdb_id: int | None = None,
@@ -211,13 +278,18 @@ def record_loose_file_meta(
     existing = read_meta(bucket_dir) or {"version": 1}
     files_map = existing.get("files") if isinstance(existing.get("files"), dict) else {}
     prev_file = files_map.get(filename) if isinstance(files_map.get(filename), dict) else {}
+    prev_oc = prev_file.get("origin_country") if isinstance(prev_file.get("origin_country"), list) else None
+    resolved_oc = normalize_origin_country(
+        origin_country if origin_country is not None else prev_oc,
+        fallback_country=country or str(prev_file.get("country") or ""),
+    )
     entry: dict[str, Any] = {
         "category_id": category_id,
         "media_type": media_type,
         "title": title,
         "original_title": original_title,
         "year": year,
-        "country": country,
+        "origin_country": resolved_oc,
         "original_language": original_language,
         "primary_genre": primary_genre,
         "tmdb_id": tmdb_id,
@@ -225,6 +297,8 @@ def record_loose_file_meta(
         "move_backend": move_backend,
         "moved_at": int(time.time()),
     }
+    if not resolved_oc and country:
+        entry["country"] = country
     effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
@@ -373,13 +447,21 @@ def compute_expected_dst(
     imdb_id = str(meta.get("imdb_id") or loose_entry.get("imdb_id") or "").strip()
     original_language = str(meta.get("original_language") or loose_entry.get("original_language") or "").strip() or None
     primary_genre = str(meta.get("primary_genre") or loose_entry.get("primary_genre") or "").strip() or None
-    country = str(meta.get("country") or loose_entry.get("country") or rec.get("locale") or "").strip() or None
+    origin_country, country_str = resolve_meta_country(
+        meta,
+        loose_entry=loose_entry,
+        fallback_locale=str(rec.get("locale") or ""),
+        tmdb_language=tmdb_language,
+        home_country=home_country,
+    )
+    country = country_str or None
 
     # Compute expected destination parent dir from Destination Path
     if cat.has_path_tokens:
         expected_rel_dir, missing_toks = render_destination_path_with_missing(
             cat.folder,
             original_language=original_language,
+            origin_country=origin_country or None,
             country_english=country,
             year=int(year) if year else None,
             primary_genre=primary_genre,

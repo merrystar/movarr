@@ -9,7 +9,7 @@ import aiohttp
 
 from ..classifiers import build_metadata_router
 from ..core.config import CategoryRule, Config, SettingsStore
-from ..core.media_meta import read_meta, resolve_moved_item_category
+from ..core.media_meta import read_meta, resolve_meta_country, resolve_moved_item_category
 from ..core.state import StateStore
 from ..integrations import ArrClient
 from ..integrations.clients import map_to_service_path
@@ -138,7 +138,14 @@ class SyncArrJob(BaseJob):
                     else (loose_entry.get("tmdb_id") if loose_entry.get("tmdb_id") is not None else rec.get("tmdb_id"))
                 )
                 tmdb_id = int(raw_tmdb) if raw_tmdb else None
-                country = str(meta.get("country") or loose_entry.get("country") or rec.get("locale") or "").strip() or None
+                _, country_str = resolve_meta_country(
+                    meta,
+                    loose_entry=loose_entry,
+                    fallback_locale=str(rec.get("locale") or ""),
+                    tmdb_language=self.cfg.tmdb_language,
+                    home_country=self.settings.home_country,
+                )
+                country = country_str or None
                 title = str(meta.get("title") or loose_entry.get("title") or rec.get("matched_title") or name).strip()
 
                 if not tmdb_id:

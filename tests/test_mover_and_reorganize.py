@@ -806,7 +806,7 @@ class TestMoverAndReorganize(unittest.TestCase):
             restored_dir = media / "Animations" / "Japan" / "[Judas] Yani Neko (Season 01)"
             self.assertTrue((restored_dir / "ep01.mkv").is_file())
             meta = read_meta(restored_dir) or {}
-            self.assertEqual(meta.get("country"), "Japan")
+            self.assertEqual(meta.get("origin_country"), ["JP"])
             self.assertEqual(meta.get("original_language"), "ja")
             self.assertEqual(meta.get("primary_genre"), "Animation")
             self.assertEqual(meta.get("original_title"), "ヤニねこ")

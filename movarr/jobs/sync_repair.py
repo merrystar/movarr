@@ -15,6 +15,7 @@ from ..core.media_meta import (
     read_meta,
     record_folder_source,
     record_loose_file_meta,
+    resolve_meta_country,
 )
 from ..core.mover import _create_relative_symlink
 from ..core.state import StateStore
@@ -349,12 +350,17 @@ class SyncRepairJob(BaseJob):
                     or existing_rec.get("category") != rel_parent
                 )
                 if full_sync or needs_sync:
+                    _, resolved_country = resolve_meta_country(
+                        meta,
+                        tmdb_language=self.cfg.tmdb_language,
+                        home_country=self.settings.home_country,
+                    )
                     if not dry_run:
                         self.state.set(
                             src_name,
                             status="moved",
                             category=rel_parent,
-                            locale=str(meta.get("country") or "") or None,
+                            locale=resolved_country or None,
                             matched_title=str(meta.get("title") or ""),
                             tmdb_id=meta.get("tmdb_id"),
                             imdb_id=str(meta.get("imdb_id") or ""),
@@ -411,6 +417,11 @@ class SyncRepairJob(BaseJob):
                         confirmed_present_names.add(fname)
                         new_rel_bucket = new_fp.parent.relative_to(media_dir).as_posix() if new_fp.parent != media_dir else ""
                         if not dry_run:
+                            _, resolved_entry_country = resolve_meta_country(
+                                entry,
+                                tmdb_language=self.cfg.tmdb_language,
+                                home_country=self.settings.home_country,
+                            )
                             pop_loose_file_meta(bucket_dir, fname)
                             record_loose_file_meta(
                                 new_fp.parent,
@@ -420,7 +431,12 @@ class SyncRepairJob(BaseJob):
                                 category_id=str(entry.get("category_id") or ""),
                                 media_type=str(entry.get("media_type") or ""),
                                 title=str(entry.get("title") or ""),
+                                original_title=str(entry.get("original_title") or ""),
                                 year=entry.get("year"),
+                                country=str(entry.get("country") or ""),
+                                origin_country=entry.get("origin_country") if isinstance(entry.get("origin_country"), list) else None,
+                                original_language=str(entry.get("original_language") or ""),
+                                primary_genre=str(entry.get("primary_genre") or ""),
                                 tmdb_id=entry.get("tmdb_id"),
                                 imdb_id=str(entry.get("imdb_id") or ""),
                             )
@@ -428,7 +444,7 @@ class SyncRepairJob(BaseJob):
                                 fname,
                                 status="moved",
                                 category=new_rel_bucket,
-                                locale=str(entry.get("country") or "") or None,
+                                locale=resolved_entry_country or None,
                                 matched_title=str(entry.get("title") or ""),
                                 tmdb_id=entry.get("tmdb_id"),
                                 imdb_id=str(entry.get("imdb_id") or ""),

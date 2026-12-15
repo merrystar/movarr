@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 from typing import Any
@@ -93,6 +93,7 @@ class Classification:
     year: int | None = None
     media_type: str = ""
     country: str = ""
+    origin_country: list[str] = field(default_factory=list)
     original_language: str = ""
     primary_genre: str = ""
     tmdb_id: int | None = None
@@ -459,6 +460,7 @@ async def classify_item(
             year=int(item_year) if item_year else None,
             media_type=top_kind,
             country=country_en,
+            origin_country=[str(c).strip().upper() for c in (top.get("origin_country") or []) if str(c).strip()],
             original_language=str(top.get("original_language") or ""),
             primary_genre=primary_genre,
             tmdb_id=top_tmdb_id,
@@ -485,6 +487,7 @@ async def classify_item(
             year=top.get("year") or year,
             media_type=top_kind,
             country=country_en,
+            origin_country=[str(c).strip().upper() for c in (top.get("origin_country") or []) if str(c).strip()],
             original_language=str(top.get("original_language") or ""),
             primary_genre=primary_genre,
             tmdb_id=top_tmdb_id,
@@ -537,12 +540,20 @@ async def _fallback_or_ask(
             from ..core.parser import resolve_folder_to_country
 
             final_country = resolve_folder_to_country(resolved_locale, "english_name") or resolved_locale
+        ai_origin_country = list(fallback.origin_country)
+        if not ai_origin_country and final_country:
+            from ..core.parser import resolve_folder_to_country
+
+            iso = resolve_folder_to_country(final_country, "iso_code")
+            if iso:
+                ai_origin_country = [iso.upper()]
         return Classification(
             action,
             f"Case 3 ({provider_label} — {cat_rule.name})",
             category=cat_rule.id,
             locale=final_country if cat_rule.use_country_folder else None,
             country=final_country or "",
+            origin_country=ai_origin_country,
             confidence=g_conf,
             reason=f"{provider_label} ({g_reason}, {g_conf:.2f})",
         )
