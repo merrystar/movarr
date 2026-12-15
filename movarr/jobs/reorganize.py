@@ -436,6 +436,56 @@ class ReorganizeMediaJob(BaseJob):
                     dst_rel = dst_rel_dir / src_rel.name
 
                 if dst_rel == src_rel:
+                    if not dry_run and (force_reclassify or not has_local_meta):
+                        resolved_oc = (
+                            res.origin_country
+                            or normalize_origin_country(fallback_country=res.country or (target_locale or ""))
+                            or None
+                        )
+                        if is_dir_item:
+                            record_folder_source(
+                                full_path,
+                                source_name=src_rel.name,
+                                is_file=False,
+                                move_backend=self.cfg.move_backend,
+                                category_id=cat.id,
+                                media_type=res.media_type,
+                                title=res.matched_title,
+                                original_title=res.original_title,
+                                year=res.year,
+                                origin_country=resolved_oc,
+                                original_language=res.original_language,
+                                primary_genre=res.primary_genre,
+                                tmdb_id=res.tmdb_id,
+                                imdb_id=res.imdb_id,
+                            )
+                        else:
+                            record_loose_file_meta(
+                                full_path.parent,
+                                src_rel.name,
+                                move_backend=self.cfg.move_backend,
+                                category_id=cat.id,
+                                media_type=res.media_type,
+                                title=res.matched_title,
+                                original_title=res.original_title,
+                                year=res.year,
+                                origin_country=resolved_oc,
+                                original_language=res.original_language,
+                                primary_genre=res.primary_genre,
+                                tmdb_id=res.tmdb_id,
+                                imdb_id=res.imdb_id,
+                            )
+                        if self.state is not None and db_row and db_row.get("name"):
+                            self.state.set(
+                                str(db_row["name"]),
+                                status="moved",
+                                category=dst_rel_dir.as_posix(),
+                                locale=target_locale,
+                                matched_title=res.matched_title,
+                                tmdb_id=res.tmdb_id,
+                                imdb_id=res.imdb_id,
+                                dst_path=str(full_path),
+                            )
                     if cat.write_plexmatch:
                         write_plexmatch_if_needed(
                             full_path, res.matched_title, res.tmdb_id, dry_run=dry_run, imdb_id=res.imdb_id
@@ -496,7 +546,7 @@ class ReorganizeMediaJob(BaseJob):
                         has_existing_sources = bool(
                             existing_meta and isinstance(existing_meta.get("sources"), list) and existing_meta["sources"]
                         )
-                        if not has_existing_sources:
+                        if force_reclassify or not has_existing_sources:
                             record_folder_source(
                                 title_folder_abs,
                                 source_name=src_rel.name,
