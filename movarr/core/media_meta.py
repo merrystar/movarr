@@ -349,8 +349,10 @@ def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
     return popped is not None
 
 
-def is_meta_incomplete(rec: dict[str, Any], media_dir: Path) -> bool:
-    """Return True when a moved item's .movarr.json is missing or flagged as incomplete (e.g. DB backfill)."""
+def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = None) -> bool:
+    """Return True when a moved item's .movarr.json is missing, flagged incomplete, or lacks TMDB/IMDb IDs."""
+    if cat is not None and (getattr(cat, "is_adult_category", False) or not getattr(getattr(cat, "tmdb_rule", None), "enabled", True)):
+        return False
     dst_raw = str(rec.get("dst_path") or "").strip()
     if not dst_raw:
         return False
@@ -369,21 +371,26 @@ def is_meta_incomplete(rec: dict[str, Any], media_dir: Path) -> bool:
     if not meta:
         return True
 
+    def _missing_ids(entry: dict[str, Any]) -> bool:
+        has_tmdb = bool(entry.get("tmdb_id") or rec.get("tmdb_id"))
+        has_imdb = bool(str(entry.get("imdb_id") or rec.get("imdb_id") or "").strip())
+        return not has_tmdb and not has_imdb
+
     if is_dir:
         sources = meta.get("sources")
         if not isinstance(sources, list) or not sources:
             return True
-        return bool(meta.get("incomplete", False))
+        return bool(meta.get("incomplete", False)) or _missing_ids(meta)
 
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
     if any(isinstance(s, dict) and s.get("name") == name for s in sources):
-        return bool(meta.get("incomplete", False))
+        return bool(meta.get("incomplete", False)) or _missing_ids(meta)
 
     files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
     entry = files_map.get(dst_path.name)
     if not isinstance(entry, dict):
         return True
-    return bool(entry.get("incomplete", False))
+    return bool(entry.get("incomplete", False)) or _missing_ids(entry)
 
 
 def resolve_moved_item_category(

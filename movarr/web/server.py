@@ -944,19 +944,18 @@ def create_fastapi_app(
             reorg_cat_id = ""
             incomplete_meta = False
             if st == "moved" and exists_in_media:
-                incomplete_meta = is_meta_incomplete(rec, cfg.media_dir)
-                if item_action_handler:
-                    owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
-                    if owner_cat:
-                        needs_reorganize, _ = compute_expected_dst(
-                            rec,
-                            owner_cat,
-                            cfg.media_dir,
-                            tmdb_language=cfg.tmdb_language,
-                            home_country=settings.home_country,
-                        )
-                        if needs_reorganize:
-                            reorg_cat_id = owner_cat.id
+                owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
+                incomplete_meta = is_meta_incomplete(rec, cfg.media_dir, cat=owner_cat)
+                if item_action_handler and owner_cat:
+                    needs_reorganize, _ = compute_expected_dst(
+                        rec,
+                        owner_cat,
+                        cfg.media_dir,
+                        tmdb_language=cfg.tmdb_language,
+                        home_country=settings.home_country,
+                    )
+                    if needs_reorganize:
+                        reorg_cat_id = owner_cat.id
             items.append({
                 "id": rec["id"],
                 "name": real_name,

@@ -90,7 +90,7 @@ class RefreshMetadataJob(BaseJob):
             cat = resolve_moved_item_category(rec, media_dir, self.settings.categories)
             if not cat or cat.is_adult_category or not cat.tmdb_rule.enabled:
                 continue
-            if incomplete_only and not is_meta_incomplete(rec, media_dir):
+            if incomplete_only and not is_meta_incomplete(rec, media_dir, cat=cat):
                 continue
             targets.append((rec, dst_path, cat))
 
@@ -119,7 +119,7 @@ class RefreshMetadataJob(BaseJob):
 
                 try:
                     is_dir = dst_path.is_dir()
-                    was_incomplete = is_meta_incomplete(rec, media_dir)
+                    was_incomplete = is_meta_incomplete(rec, media_dir, cat=cat)
                     if is_dir:
                         prev_meta = read_meta(dst_path) or {}
                     else:
@@ -190,7 +190,7 @@ class RefreshMetadataJob(BaseJob):
                     if not changes:
                         unchanged += 1
                         ctx.inc_metric("unchanged")
-                        ctx.log("INFO", f"[UNCHANGED] {rel_str}")
+                        ctx.log("INFO", f"[UNCHANGED] {rel_str} ({res.reason})")
                         ctx.set_progress(idx, total, stage="Refreshing", detail=rel_str)
                         continue
 

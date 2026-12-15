@@ -459,6 +459,21 @@ class TestParser(unittest.TestCase):
             )
             self.assertFalse(is_meta_incomplete({"name": "Backfilled", "dst_path": str(backfill_dir)}, Path(td)))
 
+            # Missing TMDB/IMDb IDs mark normal metadata categories incomplete, but exempt adult/non-metadata categories
+            unmatched_dir = Path(td) / "Unmatched"
+            unmatched_dir.mkdir()
+            record_folder_source(
+                unmatched_dir,
+                source_name="Unmatched",
+                is_file=False,
+                move_backend="local",
+                title="",
+                origin_country=["US"],
+            )
+            self.assertTrue(is_meta_incomplete({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=cat))
+            adult_cat = CategoryRule.from_dict({"id": "h", "name": "H", "folder": "H", "tmdb_rule": {"enabled": True, "adult": "only"}})
+            self.assertFalse(is_meta_incomplete({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=adult_cat))
+
 
 if __name__ == "__main__":
     unittest.main()
