@@ -8,7 +8,7 @@ from typing import Any
 
 import aiohttp
 
-from ..classifiers import AIDecisionRouter, Classification, build_metadata_router, classify_item
+from ..classifiers import Classification, build_metadata_router
 from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
     MOVARR_META_FILENAME,
@@ -307,8 +307,6 @@ class ReorganizeMediaJob(BaseJob):
     ) -> dict[str, Any]:
         self.settings.reload_if_changed()
         self.settings.apply_runtime_overrides(self.cfg)
-        opts = options or {}
-        force_reclassify = bool(opts.get("ignore_cached_meta") or opts.get("force_reclassify", False))
 
         ctx.set_progress(0, 0, stage="Scanning", detail=str(self.cfg.media_dir))
         targets = iter_media_reorganize_targets(self.cfg.media_dir, self.settings)
@@ -337,8 +335,7 @@ class ReorganizeMediaJob(BaseJob):
         total = len(active_targets)
         ctx.log(
             "INFO",
-            f"Found {total} media items to inspect in {self.cfg.media_dir} "
-            f"(force_reclassify={force_reclassify})",
+            f"Found {total} media items to inspect in {self.cfg.media_dir}",
         )
         ctx.set_progress(0, total, stage="Processing", detail="")
 
@@ -352,7 +349,6 @@ class ReorganizeMediaJob(BaseJob):
 
         async with aiohttp.ClientSession() as session:
             tmdb = build_metadata_router(self.cfg, self.settings, session)
-            ai = AIDecisionRouter(self.cfg, self.settings, session)
             arr = ArrClient(self.cfg, session)
 
             for idx, (full_path, src_rel) in enumerate(active_targets, start=1):
@@ -372,15 +368,18 @@ class ReorganizeMediaJob(BaseJob):
                     ctx.set_progress(idx, total, stage="Processing", detail=str(src_rel))
                     continue
 
-                # Case 2: Fast path using cached .movarr.json metadata (zero external API calls)
-                res: Classification | None = None
-                if has_local_meta and not force_reclassify:
-                    res = self._classify_from_local_meta(full_path, src_rel, local_meta, db_row)
-
-                # Case 3: Fall back to external metadata/AI classification when forced or cached metadata is incomplete
+                # Case 2: Pure local path using cached .movarr.json metadata with DB fallback (zero external classifier calls)
+                res = self._classify_from_local_meta(full_path, src_rel, local_meta, db_row)
                 if res is None:
-                    ctx.set_progress(idx - 1, total, stage="Classifying", detail=str(src_rel))
-                    res = await classify_item(full_path, self.cfg, self.settings, tmdb, ai)
+                    ctx.log("INFO", f"[SKIP] incomplete metadata | {src_rel} (run Refresh Metadata first)")
+                    skipped_items.append({
+                        "path": str(src_rel),
+                        "case": "Incomplete Metadata",
+                        "reason": "Missing required metadata for destination/folder template (run Refresh Metadata first)",
+                    })
+                    ctx.inc_metric("skipped")
+                    ctx.set_progress(idx, total, stage="Processing", detail=str(src_rel))
+                    continue
                 cat = self.settings.get_category(res.category) if res.action == "auto" else None
                 if not cat or (not cat.use_country_folder and not cat.rename_title_folder):
                     ctx.log("INFO", f"[SKIP] {res.case_label} | {src_rel} ({res.reason})")
@@ -430,56 +429,6 @@ class ReorganizeMediaJob(BaseJob):
                     dst_rel = dst_rel_dir / src_rel.name
 
                 if dst_rel == src_rel:
-                    if not dry_run and (force_reclassify or not has_local_meta):
-                        resolved_oc = (
-                            res.origin_country
-                            or normalize_origin_country(fallback_country=res.country or (target_locale or ""))
-                            or None
-                        )
-                        if is_dir_item:
-                            record_folder_source(
-                                full_path,
-                                source_name=src_rel.name,
-                                is_file=False,
-                                move_backend=self.cfg.move_backend,
-                                category_id=cat.id,
-                                media_type=res.media_type,
-                                title=res.matched_title,
-                                original_title=res.original_title,
-                                year=res.year,
-                                origin_country=resolved_oc,
-                                original_language=res.original_language,
-                                primary_genre=res.primary_genre,
-                                tmdb_id=res.tmdb_id,
-                                imdb_id=res.imdb_id,
-                            )
-                        else:
-                            record_loose_file_meta(
-                                full_path.parent,
-                                src_rel.name,
-                                move_backend=self.cfg.move_backend,
-                                category_id=cat.id,
-                                media_type=res.media_type,
-                                title=res.matched_title,
-                                original_title=res.original_title,
-                                year=res.year,
-                                origin_country=resolved_oc,
-                                original_language=res.original_language,
-                                primary_genre=res.primary_genre,
-                                tmdb_id=res.tmdb_id,
-                                imdb_id=res.imdb_id,
-                            )
-                        if self.state is not None and db_row and db_row.get("name"):
-                            self.state.set(
-                                str(db_row["name"]),
-                                status="moved",
-                                category=dst_rel_dir.as_posix(),
-                                locale=target_locale,
-                                matched_title=res.matched_title,
-                                tmdb_id=res.tmdb_id,
-                                imdb_id=res.imdb_id,
-                                dst_path=str(full_path),
-                            )
                     ctx.log("INFO", f"[OK] already in place: {src_rel}")
                     already_ok_count += 1
                     ctx.inc_metric("already_ok")
@@ -532,7 +481,7 @@ class ReorganizeMediaJob(BaseJob):
                         has_existing_sources = bool(
                             existing_meta and isinstance(existing_meta.get("sources"), list) and existing_meta["sources"]
                         )
-                        if force_reclassify or not has_existing_sources:
+                        if not has_existing_sources:
                             record_folder_source(
                                 title_folder_abs,
                                 source_name=src_rel.name,

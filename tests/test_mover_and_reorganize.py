@@ -445,6 +445,7 @@ class TestMoverAndReorganize(unittest.TestCase):
                 category_id="cat_movies",
                 title="Dune: Part Two",
                 year=2024,
+                origin_country=["US"],
                 tmdb_id=693134,
             )
 
@@ -488,7 +489,6 @@ class TestMoverAndReorganize(unittest.TestCase):
             async def _run_import_and_reorg() -> dict:
                 with patch("movarr.jobs.import_existing.classify_item", side_effect=_fake_classify), \
                      patch("movarr.jobs.import_existing.aiohttp.ClientSession", return_value=_FakeSession(), create=True), \
-                     patch("movarr.jobs.reorganize.classify_item", side_effect=_fake_classify), \
                      patch("movarr.jobs.reorganize.aiohttp.ClientSession", return_value=_FakeSession(), create=True):
                     ok_i, _ = jm.start_job("import_existing_media")
                     self.assertTrue(ok_i)
@@ -619,6 +619,7 @@ class TestMoverAndReorganize(unittest.TestCase):
                 category_id="cat_movies",
                 title="Dune: Part Two",
                 year=2024,
+                origin_country=["US"],
                 tmdb_id=693134,
             )
 
@@ -971,8 +972,7 @@ class TestMoverAndReorganize(unittest.TestCase):
             jm.register(ReorganizeMediaJob(cfg, st, state=state))
 
             async def _run() -> dict:
-                with patch("movarr.jobs.reorganize.classify_item", side_effect=_fail_if_called), \
-                     patch("movarr.jobs.reorganize.aiohttp.ClientSession", return_value=_FakeSession(), create=True):
+                with patch("movarr.jobs.reorganize.aiohttp.ClientSession", return_value=_FakeSession(), create=True):
                     ok, _ = jm.start_job("reorganize_media")
                     self.assertTrue(ok)
                     for _ in range(50):

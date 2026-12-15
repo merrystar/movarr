@@ -586,8 +586,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
 
             job = SyncPlexmatchJob(cfg, st, state)
             ctx = JobRunContext(job.id, echo_to_logger=False)
-            with patch("movarr.jobs.sync_plexmatch.aiohttp.ClientSession", return_value=_FakeSession(), create=True):
-                res = asyncio.run(job.run(ctx, dry_run=False))
+            res = asyncio.run(job.run(ctx, dry_run=False))
 
             self.assertEqual(res["total"], 1)
             self.assertEqual(res["created"], 1)
