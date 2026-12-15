@@ -55,9 +55,9 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
 | **3-Stage Classification** | Pluggable title parser fallback pipeline (`Built-in`, `GuessIt`, `Aniparse`, `Anitopy`, `PTT`, `PTN`, custom `.py`) → independent **TMDB & IMDb (OMDb)** providers with priority ordering → ordered **Multi-AI Fallback Chain** (`Gemini Decisions`, `Jev`, `OpenAI Decisions`, `OpenAI-Compatible`, `Anthropic Claude`) → manual review. |
 | **Safe Moves & Undo** | Open write-handle checks (Linux `/proc`), consecutive unchanged stability scans, active torrent protection, `local` / `symlink` / `ssh_linux` / `ssh_windows` backends, cross-device copy verification, `.plexmatch` preservation, self-contained `.movarr.json` recovery, and one-click **Undo Move**. |
 | **Flexible Folder Builder** | Combine `{country}`, `{country_local}`, `{country_code}`, `{region}`, `{year}`, `{genre}`, `{title}`, `{tmdb_id}`, and `{imdb_id}` tokens for multi-level destination paths and Plex/Jellyfin-ready title folders. |
-| **Maintenance Jobs** | `Scan Inbox Now`, `Process Existing Inbox`, `Reorganize Media`, `Sync Plex Libraries`, `Sync .plexmatch Files`, `Sync Radarr & Sonarr`, and `Sync & Repair Media` — all with `Dry Run`, live progress, and 5-field **Cron Scheduling**. |
+| **Maintenance Jobs** | `Scan Inbox Now`, `Process Existing Inbox`, `Import Existing Media`, `Reorganize Media`, `Sync Plex Libraries`, `Sync .plexmatch Files`, `Sync Radarr & Sonarr`, and `Sync & Repair Media` — all with `Dry Run`, live progress, and 5-field **Cron Scheduling**. |
 | **Bots & Notifications** | Interactive classification & magnet/`.torrent` ingestion via **Discord**, **Telegram**, **Slack**, and **ntfy**; plus one-way push alerts via **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, and **Slack**. |
-| **Media Stack** | **Transmission & qBittorrent** (including v5.2+ stateless API key auth), **Plex** partial scans & TV subfolder location sync, and **Radarr / Sonarr** v3 auto-registration. |
+| **Media Stack** | **Transmission & qBittorrent** (including v5.2+ stateless API key auth), **Plex** partial scans & TV subfolder location sync, and **Radarr / Sonarr** v3 auto-registration (which also lets **Bazarr** fetch subtitles — Movarr has no direct Bazarr integration). |
 | **Modern WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, Setup Wizard, session cookie auth, Auto/Light/Dark theme, **English & Korean** i18n, and OpenAPI docs at `/api/docs`. |
 
 ## Real-World Use Cases
@@ -103,6 +103,7 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
 - **Setup**:
   1. Configure category/country rules under **Settings → Integrations → Radarr / Sonarr**.
   2. Whenever Movarr moves a matching movie or series, it automatically registers it in Radarr/Sonarr as `monitored=false` and triggers a rescan — Bazarr immediately picks it up and downloads subtitles.
+  3. Movarr never talks to Bazarr directly: just connect Bazarr to the same Radarr/Sonarr instances as usual.
 
 </details>
 
@@ -152,6 +153,9 @@ docker compose up -d
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# Web UI: fetch the prebuilt bundle from the latest release (extracts into movarr/static)
+curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
+# ...or build it yourself with Node.js 22+: (cd frontend && npm ci && npm run build)
 cp .env.example .env
 chmod 600 .env
 # Edit INBOX_DIR and MEDIA_DIR in .env, then run:
@@ -159,6 +163,8 @@ chmod 600 .env
 ```
 
 For Linux background service setup with `movarr.service` (systemd), see **[docs/QUICKSTART.md](docs/QUICKSTART.md#option-b-python-virtual-environment-linux--macos--windows)**.
+
+The web UI bundle (`movarr/static`) is not checked into git: the Docker image builds it, and every release ships it as `movarr-static.tar.gz`. If you run from a `main` checkout instead of a release, build it yourself.
 
 Open WebUI at **`http://localhost:8787`** (Setup Wizard runs on first launch) and API docs at **`http://localhost:8787/api/docs`**. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** for full setup details.
 

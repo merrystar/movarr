@@ -41,6 +41,9 @@ Start with `docker compose up -d`.
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# Web UI: fetch the prebuilt bundle from the latest release (extracts into movarr/static)
+curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
+# ...or build it yourself with Node.js 22+: (cd frontend && npm ci && npm run build)
 cp .env.example .env
 chmod 600 .env
 # Edit INBOX_DIR and MEDIA_DIR in .env, then start:

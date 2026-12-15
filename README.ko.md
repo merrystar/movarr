@@ -55,9 +55,9 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 | **3단계 분류 파이프라인** | 플러그형 제목 파서 폴백(`내장`, `GuessIt`, `Aniparse`, `Anitopy`, `PTT`, `PTN`, 커스텀 `.py`) → 우선순위를 지정할 수 있는 독립 **TMDB & IMDb(OMDb)** 제공자 → 순서형 **멀티 AI 폴백 체인**(`Gemini Decisions`, `Jev`, `OpenAI Decisions`, `OpenAI-Compatible`, `Anthropic Claude`) → 수동 검토 |
 | **안전 이동 및 되돌리기** | 열려 있는 쓰기 핸들 감지(Linux `/proc`), 연속 무변화 안정성 스캔, 진행 중 토렌트 보호, `local` / `symlink` / `ssh_linux` / `ssh_windows` 백엔드, 다른 디스크 간 복사 무결성 검증, `.plexmatch` 보존, 자립형 `.movarr.json` 복구, 원클릭 **이동 되돌리기** |
 | **자유로운 폴더 템플릿 빌더** | `{country}`, `{country_local}`, `{country_code}`, `{region}`, `{year}`, `{genre}`, `{title}`, `{tmdb_id}`, `{imdb_id}` 토큰을 조합해 다중 계층 경로와 Plex/Jellyfin 표준 폴더명 자동 생성 |
-| **유지보수 작업** | `Inbox 지금 스캔`, `기존 Inbox 항목 처리`, `미디어 재정리`, `Plex 라이브러리 동기화`, `.plexmatch 파일 동기화`, `Radarr & Sonarr 동기화`, `미디어 동기화 및 복구` — 모두 `미리 보기`, 실시간 진행률, 5필드 **크론 스케줄링** 지원 |
+| **유지보수 작업** | `Inbox 지금 스캔`, `기존 Inbox 항목 처리`, `기존 미디어 가져오기`, `미디어 재정리`, `Plex 라이브러리 동기화`, `.plexmatch 파일 동기화`, `Radarr & Sonarr 동기화`, `미디어 동기화 및 복구` — 모두 `미리 보기`, 실시간 진행률, 5필드 **크론 스케줄링** 지원 |
 | **봇 및 알림** | **Discord**, **Telegram**, **Slack**, **ntfy** 인터랙티브 분류 버튼 및 마그넷/`.torrent` 추가; **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, **Slack** 단방향 푸시 알림 |
-| **미디어 스택 연동** | **Transmission & qBittorrent**(v5.2+ 무상태 API 키 인증 지원), **Plex** 부분 스캔 및 TV 하위 폴더 위치 동기화, **Radarr / Sonarr** v3 자동 등록 |
+| **미디어 스택 연동** | **Transmission & qBittorrent**(v5.2+ 무상태 API 키 인증 지원), **Plex** 부분 스캔 및 TV 하위 폴더 위치 동기화, **Radarr / Sonarr** v3 자동 등록(이를 통해 **Bazarr** 자막 연동 — Bazarr와 직접 연동하지는 않음) |
 | **모던 WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, 초기 설정 마법사, 세션 쿠키 인증, 자동/라이트/다크 테마, **영어 & 한국어** 다국어, `/api/docs` OpenAPI 문서 |
 
 ## 실전 활용법
@@ -103,6 +103,7 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 - **활용**:
   1. **설정 → 연동 → Radarr / Sonarr**에 원하는 카테고리·국가 규칙(예: 해외 영화/드라마)을 등록합니다.
   2. Movarr가 미디어를 분류·이동할 때 Radarr/Sonarr에 `monitored=false`로 자동 등록하고 즉시 스캔을 트리거하므로, Bazarr가 곧바로 한국어/영어 자막을 내려받습니다.
+  3. Movarr는 Bazarr와 직접 통신하지 않습니다. Bazarr는 평소처럼 같은 Radarr/Sonarr에 연결해 두기만 하면 됩니다.
 
 </details>
 
@@ -152,6 +153,9 @@ docker compose up -d
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# 웹 UI: 최신 릴리스의 빌드된 번들을 받아 풉니다 (movarr/static에 풀림)
+curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
+# ...또는 Node.js 22+로 직접 빌드: (cd frontend && npm ci && npm run build)
 cp .env.example .env
 chmod 600 .env
 # .env에서 INBOX_DIR와 MEDIA_DIR를 설정한 뒤 실행:
@@ -159,6 +163,8 @@ chmod 600 .env
 ```
 
 Linux에서 `movarr.service`를 사용해 systemd 백그라운드 서비스로 등록하는 방법은 [**docs/QUICKSTART.ko.md**](docs/QUICKSTART.ko.md)를 참고하세요.
+
+웹 UI 번들(`movarr/static`)은 git에 넣지 않습니다. Docker 이미지는 빌드 중에 직접 만들고, 릴리스마다 `movarr-static.tar.gz`로 첨부됩니다. 릴리스가 아닌 `main`을 그대로 받아 실행한다면 직접 빌드하세요.
 
 브라우저에서 `http://localhost:8787`을 열면 첫 실행 **초기 설정 마법사**가 시작되며, API 문서는 `http://localhost:8787/api/docs`에서 확인할 수 있습니다. 자세한 설정은 [**docs/QUICKSTART.ko.md**](docs/QUICKSTART.ko.md)를 참고하세요.
 

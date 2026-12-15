@@ -41,6 +41,9 @@ services:
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# 웹 UI: 최신 릴리스의 빌드된 번들을 받아 풉니다 (movarr/static에 풀림)
+curl -fsSL https://github.com/merrystar/movarr/releases/latest/download/movarr-static.tar.gz | tar -xz
+# ...또는 Node.js 22+로 직접 빌드: (cd frontend && npm ci && npm run build)
 cp .env.example .env
 chmod 600 .env
 # .env에서 INBOX_DIR와 MEDIA_DIR를 설정한 뒤 실행:
