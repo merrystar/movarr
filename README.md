@@ -48,6 +48,11 @@ Run on-demand batch jobs with **Dry Run** previews or schedule recurring cron jo
 
 ![Maintenance Jobs](docs/images/screenshot-jobs.png)
 
+### Interactive Bot (Discord)
+Receive instant move confirmations and classify ambiguous releases with one-tap buttons right from Discord, Telegram, Slack, or ntfy.
+
+![Discord Interactive Bot](docs/images/screenshot-discord.png)
+
 ## Installation
 
 See the **[Quickstart & Setup Guide](docs/QUICKSTART.md#1-installation)** for full installation instructions:
@@ -184,7 +189,7 @@ movarr/
 ├── docs/
 │   ├── QUICKSTART.md          # Quickstart & Setup Guide (EN)
 │   ├── QUICKSTART.ko.md       # Quickstart & Setup Guide (KR)
-│   └── images/                # WebUI screenshots
+│   └── images/                # WebUI & bot screenshots
 ├── movarr/
 │   ├── cli.py                 # CLI entrypoint
 │   ├── engine.py              # Core MovarrEngine (scanning, moves, undo, cron scheduler)

@@ -48,6 +48,11 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 
 ![유지보수 작업](docs/images/screenshot-jobs-ko.png)
 
+### 인터랙티브 봇 (Discord)
+이동 완료 알림을 바로 받아 보고, 모호한 항목은 Discord · Telegram · Slack · ntfy에서 원클릭 버튼으로 즉시 분류할 수 있습니다.
+
+![Discord 인터랙티브 봇](docs/images/screenshot-discord-ko.png)
+
 ## 설치
 
 자세한 설치 방법은 [**빠른 시작 및 설정 가이드**](docs/QUICKSTART.ko.md#1-%EC%84%A4%EC%B9%98)를 참고하세요.
@@ -184,7 +189,7 @@ movarr/
 ├── docs/
 │   ├── QUICKSTART.md          # 빠른 시작 및 설정 가이드 (영문)
 │   ├── QUICKSTART.ko.md       # 빠른 시작 및 설정 가이드 (한국어)
-│   └── images/                # WebUI 스크린샷
+│   └── images/                # WebUI 및 봇 스크린샷
 ├── movarr/
 │   ├── cli.py                 # CLI 진입점
 │   ├── engine.py              # 핵심 MovarrEngine (스캔, 이동, 되돌리기, 크론 스케줄러)
