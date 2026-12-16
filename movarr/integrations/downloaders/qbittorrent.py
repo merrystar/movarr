@@ -27,7 +27,9 @@ def _map_qbit_state(raw_state: str, progress: float) -> str:
         return "checking"
     if st in ("queueddl", "allocating"):
         return "queued"
-    if st in ("downloading", "stalleddl", "forceddl", "metadl", "forcedmetadl"):
+    if st in ("metadl", "forcedmetadl"):
+        return "retrieving_metadata"
+    if st in ("downloading", "stalleddl", "forceddl"):
         return "downloading"
     return "completed" if progress >= 1.0 else "downloading"
 

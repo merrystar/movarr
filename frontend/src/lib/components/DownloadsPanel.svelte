@@ -109,6 +109,8 @@
     switch (state) {
       case 'downloading':
         return ['bg-accent-soft text-accent', m.downloads_state_downloading()];
+      case 'retrieving_metadata':
+        return ['bg-warn-soft text-warn-ink', m.downloads_state_retrieving_metadata()];
       case 'seeding':
       case 'completed':
         return ['bg-success-soft text-success-ink', state === 'seeding' ? m.downloads_state_seeding() : m.downloads_state_completed()];

@@ -343,6 +343,7 @@
   "select_no_matches": "일치하는 항목 없음",
 
   "downloads_state_downloading": "다운로드 중",
+  "downloads_state_retrieving_metadata": "메타데이터 수신 중",
   "downloads_state_seeding": "시딩 중",
   "downloads_state_completed": "완료",
   "downloads_state_paused": "일시정지",

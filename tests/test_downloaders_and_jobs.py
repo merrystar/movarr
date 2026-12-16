@@ -125,7 +125,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
 
         # Case 2: qBittorrent state mapping covers downloading, paused, checking, seeding, error
         self.assertEqual(_map_qbit_state("downloading", 0.4), "downloading")
-        self.assertEqual(_map_qbit_state("metaDL", 0.0), "downloading")
+        self.assertEqual(_map_qbit_state("metaDL", 0.0), "retrieving_metadata")
         self.assertEqual(_map_qbit_state("pausedDL", 0.5), "paused")
         self.assertEqual(_map_qbit_state("stoppedUP", 1.0), "completed")
         self.assertEqual(_map_qbit_state("uploading", 1.0), "seeding")
@@ -688,6 +688,22 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertEqual(res2["metrics"]["refreshed"], 0)
             self.assertEqual(res2["metrics"]["unchanged"], 1)
             self.assertEqual(res2["moved_items"], [])
+
+    def test_retrieving_metadata_state_mapping(self) -> None:
+        from movarr.integrations.downloaders.base import DownloadItem
+        from movarr.integrations.downloaders.qbittorrent import _map_qbit_state
+        from movarr.integrations.downloaders.transmission import _map_transmission_status
+
+        self.assertEqual(_map_qbit_state("metaDL", 0.0), "retrieving_metadata")
+        self.assertEqual(_map_qbit_state("forcedMetaDL", 0.0), "retrieving_metadata")
+        self.assertEqual(_map_qbit_state("downloading", 0.25), "downloading")
+
+        self.assertEqual(_map_transmission_status(4, 0.0, 0.45), "retrieving_metadata")
+        self.assertEqual(_map_transmission_status(4, 0.25, 1.0), "downloading")
+
+        item = DownloadItem(id="1", name="Magnet", backend="transmission", status="retrieving_metadata", progress=0.45)
+        self.assertTrue(item.is_in_progress)
+        self.assertFalse(item.is_finished)
 
     def test_import_existing_excludes_adult_and_handles_leading_token_templates(self) -> None:
         from unittest.mock import patch

@@ -34,7 +34,7 @@ class DownloadItem:
     id: str
     name: str
     backend: str  # "transmission" | "qbittorrent"
-    status: str   # "downloading" | "paused" | "queued" | "seeding" | "completed" | "error"
+    status: str   # "downloading" | "retrieving_metadata" | "paused" | "queued" | "checking" | "seeding" | "completed" | "error"
     progress: float = 0.0        # 0.0 .. 1.0
     size_bytes: int = 0
     download_speed: int = 0      # bytes/sec
@@ -48,7 +48,7 @@ class DownloadItem:
 
     @property
     def is_in_progress(self) -> bool:
-        return self.progress < 1.0 or self.status in ("downloading", "queued", "checking")
+        return self.progress < 1.0 or self.status in ("downloading", "retrieving_metadata", "queued", "checking")
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

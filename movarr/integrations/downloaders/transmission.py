@@ -14,14 +14,14 @@ from .base import BaseDownloadClient, DownloadItem
 log = logging.getLogger("movarr")
 
 
-def _map_transmission_status(code: int, percent_done: float) -> str:
+def _map_transmission_status(code: int, percent_done: float, metadata_pct: float = 1.0) -> str:
     # Transmission status codes: 0=stopped, 1=check_wait, 2=check, 3=dl_wait, 4=dl, 5=seed_wait, 6=seed
     if code == 0:
         return "completed" if percent_done >= 1.0 else "paused"
     if code in (1, 2, 3):
         return "queued"
     if code == 4:
-        return "downloading"
+        return "retrieving_metadata" if metadata_pct < 1.0 else "downloading"
     if code in (5, 6):
         return "seeding"
     return "completed" if percent_done >= 1.0 else "downloading"
@@ -87,7 +87,7 @@ class TransmissionClient(BaseDownloadClient):
                 "torrent-get",
                 {
                     "fields": [
-                        "id", "name", "status", "percentDone", "totalSize",
+                        "id", "name", "status", "percentDone", "metadataPercentComplete", "totalSize",
                         "rateDownload", "rateUpload", "eta", "downloadDir", "error",
                     ]
                 },
@@ -95,14 +95,21 @@ class TransmissionClient(BaseDownloadClient):
             items: list[DownloadItem] = []
             for t in res.get("arguments", {}).get("torrents", []):
                 pct = float(t.get("percentDone") or 0.0)
-                st = "error" if int(t.get("error") or 0) > 0 else _map_transmission_status(int(t.get("status") or 0), pct)
+                raw_meta = t.get("metadataPercentComplete")
+                meta_pct = float(raw_meta) if raw_meta is not None else 1.0
+                st = (
+                    "error"
+                    if int(t.get("error") or 0) > 0
+                    else _map_transmission_status(int(t.get("status") or 0), pct, meta_pct)
+                )
+                effective_pct = meta_pct if st == "retrieving_metadata" else pct
                 items.append(
                     DownloadItem(
                         id=str(t.get("id", "")),
                         name=str(t.get("name") or ""),
                         backend=self.backend_id,
                         status=st,
-                        progress=max(0.0, min(1.0, pct)),
+                        progress=max(0.0, min(1.0, effective_pct)),
                         size_bytes=int(t.get("totalSize") or 0),
                         download_speed=int(t.get("rateDownload") or 0),
                         upload_speed=int(t.get("rateUpload") or 0),

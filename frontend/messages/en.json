@@ -341,6 +341,7 @@
   "select_no_matches": "No matches",
 
   "downloads_state_downloading": "Downloading",
+  "downloads_state_retrieving_metadata": "Retrieving metadata",
   "downloads_state_seeding": "Seeding",
   "downloads_state_completed": "Completed",
   "downloads_state_paused": "Paused",
