@@ -71,6 +71,7 @@ class SyncArrJob(BaseJob):
         skipped_count = 0
         error_count = 0
         registered_items: list[dict[str, str]] = []
+        updated_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
 
         async with aiohttp.ClientSession() as session:
@@ -190,7 +191,7 @@ class SyncArrJob(BaseJob):
                                 ctx.log("INFO", f"[PLAN] Would update Radarr path: {title} ({cur_path} -> {expected_svc_path})")
                                 updated_count += 1
                                 ctx.inc_metric("planned")
-                                registered_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Update Radarr path ({title})"})
+                                updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Radarr · {title} (tmdb:{tmdb_id})"})
                             else:
                                 try:
                                     ok = await arr.update_radarr_movie_path(existing_entry, expected_svc_path)
@@ -199,7 +200,7 @@ class SyncArrJob(BaseJob):
                                         updated_count += 1
                                         ctx.inc_metric("updated")
                                         ctx.log("INFO", f"[UPDATED] Radarr path: {title} -> {expected_svc_path}")
-                                        registered_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Updated Radarr path ({title})"})
+                                        updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Radarr · {title} (tmdb:{tmdb_id})"})
                                     else:
                                         error_count += 1
                                         ctx.inc_metric("errors")
@@ -216,7 +217,7 @@ class SyncArrJob(BaseJob):
                         ctx.log("INFO", f"[PLAN] Would register in Radarr: {title} (tmdb:{tmdb_id}) -> {expected_svc_path}")
                         registered_count += 1
                         ctx.inc_metric("planned")
-                        registered_items.append({"src": name, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
+                        registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
                     else:
                         try:
                             note = await arr.register_if_applicable(cat_for_arr, rel_dir, leaf_name, country, tmdb_id, None)
@@ -225,7 +226,7 @@ class SyncArrJob(BaseJob):
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Radarr: {title} (tmdb:{tmdb_id})")
-                                registered_items.append({"src": name, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
+                                registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
                             else:
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
@@ -251,7 +252,7 @@ class SyncArrJob(BaseJob):
                                     ctx.log("INFO", f"[PLAN] Would update Sonarr path: {title} ({cur_path} -> {expected_svc_path})")
                                     updated_count += 1
                                     ctx.inc_metric("planned")
-                                    registered_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Update Sonarr path ({title})"})
+                                    updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Sonarr · {title} (tvdb:{tvdb_id})"})
                                 else:
                                     ok = await arr.update_sonarr_series_path(existing_entry, expected_svc_path)
                                     if ok:
@@ -259,7 +260,7 @@ class SyncArrJob(BaseJob):
                                         updated_count += 1
                                         ctx.inc_metric("updated")
                                         ctx.log("INFO", f"[UPDATED] Sonarr path: {title} -> {expected_svc_path}")
-                                        registered_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Updated Sonarr path ({title})"})
+                                        updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Sonarr · {title} (tvdb:{tvdb_id})"})
                                     else:
                                         error_count += 1
                                         ctx.inc_metric("errors")
@@ -272,7 +273,7 @@ class SyncArrJob(BaseJob):
                             ctx.log("INFO", f"[PLAN] Would register in Sonarr: {title} (tvdb:{tvdb_id}) -> {expected_svc_path}")
                             registered_count += 1
                             ctx.inc_metric("planned")
-                            registered_items.append({"src": name, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
+                            registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
                         else:
                             note = await arr.register_if_applicable(cat_for_arr, rel_dir, leaf_name, country, tmdb_id, tvdb_id)
                             if note:
@@ -280,7 +281,7 @@ class SyncArrJob(BaseJob):
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Sonarr: {title} (tvdb:{tvdb_id})")
-                                registered_items.append({"src": name, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
+                                registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
                             else:
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
@@ -309,11 +310,17 @@ class SyncArrJob(BaseJob):
             "skipped": skipped_count,
             "errors": error_count,
             "moved_items": registered_items,
+            "updated_items": updated_items,
             "skipped_items": skipped_items,
             "groups": build_result_groups(
                 make_result_group(
-                    "planned_changes" if dry_run else "registered_items",
+                    "registered_items_plan" if dry_run else "registered_items",
                     registered_items,
+                    kind="changes",
+                ),
+                make_result_group(
+                    "updated_items_plan" if dry_run else "updated_items",
+                    updated_items,
                     kind="changes",
                 ),
                 make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),

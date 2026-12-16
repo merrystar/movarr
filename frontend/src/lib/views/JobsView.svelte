@@ -348,6 +348,12 @@
         return m.jobs_refreshed_items({ count });
       case 'registered_items':
         return m.jobs_registered_items({ count });
+      case 'registered_items_plan':
+        return m.jobs_registered_items_plan({ count });
+      case 'updated_items':
+        return m.jobs_updated_items({ count });
+      case 'updated_items_plan':
+        return m.jobs_updated_items_plan({ count });
       case 'synced_items':
         return m.jobs_synced_items({ count });
       case 'unmatched_items':
@@ -702,7 +708,7 @@
                               <div class="break-all font-mono text-[11px] text-ink">{item.path}</div>
                               <div class="mt-0.5 break-words text-[11px] text-ink-muted">
                                 {#if item.case}
-                                  <span class="font-semibold text-warn-ink">{item.case}</span>
+                                  <span class={`font-semibold ${grp.tone === 'warn' ? 'text-warn-ink' : 'text-accent'}`}>{item.case}</span>
                                 {/if}
                                 {#if item.reason}{item.case ? ' · ' : ''}{item.reason}{/if}
                               </div>

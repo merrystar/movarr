@@ -549,6 +549,14 @@ class SyncRepairJob(BaseJob):
             f"{synced_records} DB synced, {migrated_meta} migrated, {pruned_meta} pruned meta, "
             f"{pruned_records} pruned records",
         )
+        sync_group_items = [
+            {
+                "path": item["dst"],
+                "case": item["reason"],
+                "reason": item["src"] if item["src"] != item["dst"] else "",
+            }
+            for item in actions_log
+        ]
         return {
             "dry_run": dry_run,
             "backfilled_meta": backfilled_meta,
@@ -562,8 +570,9 @@ class SyncRepairJob(BaseJob):
             "groups": build_result_groups(
                 make_result_group(
                     "planned_changes" if dry_run else "synced_items",
-                    actions_log,
-                    kind="changes",
+                    sync_group_items,
+                    kind="issues",
+                    tone="default",
                 ),
             ),
         }
