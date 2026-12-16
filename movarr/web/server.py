@@ -571,7 +571,7 @@ def create_fastapi_app(
         raw_name = body.filename.strip()
         if not raw_name:
             raise HTTPException(status_code=400, detail="Filename is required")
-        custom_path = str((body or {}).get("custom_path") or settings.custom_title_parser or "").strip()
+        custom_path = str(body.custom_path or settings.custom_title_parser or "").strip()
         options = list_title_parser_options()
         results: list[dict[str, Any]] = []
         for opt in options:

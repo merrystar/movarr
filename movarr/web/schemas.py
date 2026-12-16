@@ -181,6 +181,7 @@ class TitleParserValidateResponse(BaseModel):
 
 class TitleParserCompareRequest(BaseModel):
     filename: str = Field(..., description="Sample media filename or folder name to test across all installed title parsers.")
+    custom_path: str = Field(default="", description="Optional custom title parser module path to include in comparison.")
 
 
 class TitleParserCompareResponse(BaseModel):
