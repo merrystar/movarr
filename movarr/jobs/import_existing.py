@@ -21,7 +21,7 @@ from ..core.parser import (
     resolve_folder_to_country,
 )
 from ..core.state import StateStore
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 from .reorganize import _is_media_item_dir, resolve_category_scan_roots
 
 
@@ -337,4 +337,14 @@ class ImportExistingMediaJob(BaseJob):
             "moved_items": imported_items,
             "unmatched_items": unmatched_items,
             "skipped_items": skipped_items,
+            "groups": build_result_groups(
+                make_result_group("planned_changes" if dry_run else "imported_items", imported_items, kind="changes"),
+                make_result_group(
+                    "unmatched_items_plan" if dry_run else "unmatched_items",
+                    unmatched_items,
+                    kind="issues",
+                    tone="warn",
+                ),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+            ),
         }

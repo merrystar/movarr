@@ -13,7 +13,7 @@ from ..core.media_meta import read_meta, resolve_meta_country, resolve_moved_ite
 from ..core.state import StateStore
 from ..integrations import ArrClient
 from ..integrations.clients import map_to_service_path
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 
 class SyncArrJob(BaseJob):
@@ -310,4 +310,12 @@ class SyncArrJob(BaseJob):
             "errors": error_count,
             "moved_items": registered_items,
             "skipped_items": skipped_items,
+            "groups": build_result_groups(
+                make_result_group(
+                    "planned_changes" if dry_run else "registered_items",
+                    registered_items,
+                    kind="changes",
+                ),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+            ),
         }

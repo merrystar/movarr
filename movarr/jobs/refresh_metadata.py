@@ -20,7 +20,7 @@ from ..core.media_meta import (
     resolve_moved_item_category,
 )
 from ..core.state import StateStore
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 
 class RefreshMetadataJob(BaseJob):
@@ -300,4 +300,12 @@ class RefreshMetadataJob(BaseJob):
             },
             "moved_items": updated_items[:200],
             "skipped_items": skipped_items[:200],
+            "groups": build_result_groups(
+                make_result_group(
+                    "planned_changes" if dry_run else "refreshed_items",
+                    updated_items[:200],
+                    kind="changes",
+                ),
+                make_result_group("skipped_items", skipped_items[:200], kind="issues", tone="warn"),
+            ),
         }

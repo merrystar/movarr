@@ -327,6 +327,95 @@
     return m.jobs_time_mo_ago({ n: months });
   }
 
+  interface JobResultGroup {
+    label_key: string;
+    kind: 'changes' | 'issues' | 'tags';
+    tone?: 'default' | 'warn';
+    items: unknown[];
+  }
+
+  function formatGroupHeading(labelKey: string, count: number): string {
+    switch (labelKey) {
+      case 'planned_changes':
+        return m.jobs_planned_changes({ count });
+      case 'created_files':
+        return m.jobs_created_files({ count });
+      case 'imported_items':
+        return m.jobs_imported_items({ count });
+      case 'moved_items':
+        return m.jobs_moved_items({ count });
+      case 'refreshed_items':
+        return m.jobs_refreshed_items({ count });
+      case 'registered_items':
+        return m.jobs_registered_items({ count });
+      case 'synced_items':
+        return m.jobs_synced_items({ count });
+      case 'unmatched_items':
+        return m.jobs_unmatched_items({ count });
+      case 'unmatched_items_plan':
+        return m.jobs_unmatched_items_plan({ count });
+      case 'skipped_items':
+        return m.jobs_skipped_items({ count });
+      case 'empty_dirs_plan':
+        return m.jobs_empty_dirs_plan({ count });
+      case 'empty_dirs_done':
+        return m.jobs_empty_dirs_done({ count });
+      default:
+        return `${labelKey} (${count})`;
+    }
+  }
+
+  function resolveJobGroups(job: JobSnapshot): JobResultGroup[] {
+    const rawGroups = job.summary?.groups;
+    if (Array.isArray(rawGroups)) {
+      return (rawGroups as JobResultGroup[]).filter(
+        (g) => g && Array.isArray(g.items) && g.items.length > 0
+      );
+    }
+    // Fallback for historical job runs persisted before summary.groups existed
+    const out: JobResultGroup[] = [];
+    const movedItems = Array.isArray(job.summary?.moved_items) ? job.summary.moved_items : [];
+    const unmatchedItems = Array.isArray(job.summary?.unmatched_items) ? job.summary.unmatched_items : [];
+    const skippedItems = Array.isArray(job.summary?.skipped_items) ? job.summary.skipped_items : [];
+    const removedDirs = Array.isArray(job.summary?.removed_dirs_list) ? job.summary.removed_dirs_list : [];
+    if (movedItems.length > 0) {
+      const legacyKey = job.dry_run
+        ? 'planned_changes'
+        : job.id === 'sync_plexmatch'
+          ? 'created_files'
+          : job.id === 'import_existing_media'
+            ? 'imported_items'
+            : job.id === 'refresh_metadata'
+              ? 'refreshed_items'
+              : job.id === 'sync_arr'
+                ? 'registered_items'
+                : job.id === 'sync_repair'
+                  ? 'synced_items'
+                  : 'moved_items';
+      out.push({ label_key: legacyKey, kind: 'changes', tone: 'default', items: movedItems });
+    }
+    if (unmatchedItems.length > 0) {
+      out.push({
+        label_key: job.dry_run ? 'unmatched_items_plan' : 'unmatched_items',
+        kind: 'issues',
+        tone: 'warn',
+        items: unmatchedItems,
+      });
+    }
+    if (skippedItems.length > 0) {
+      out.push({ label_key: 'skipped_items', kind: 'issues', tone: 'warn', items: skippedItems });
+    }
+    if (removedDirs.length > 0) {
+      out.push({
+        label_key: job.dry_run ? 'empty_dirs_plan' : 'empty_dirs_done',
+        kind: 'tags',
+        tone: 'default',
+        items: removedDirs,
+      });
+    }
+    return out;
+  }
+
   onMount(() => {
     fetchJobs(false);
     clockTimer = setInterval(() => {
@@ -571,96 +660,65 @@
               </div>
             {/if}
 
-            <!-- Structured Results (Skipped / Unmatched / Moved / Planned / Removed Dirs) -->
+            <!-- Structured Results (data-driven summary.groups: changes | issues | tags) -->
             {#if !isRunning}
-              {@const skippedItems = Array.isArray(job.summary?.skipped_items) ? (job.summary.skipped_items as Array<{ path: string; case: string; reason: string }>) : []}
-              {@const unmatchedItems = Array.isArray(job.summary?.unmatched_items) ? (job.summary.unmatched_items as Array<{ path: string; case: string; reason: string }>) : []}
-              {@const movedItems = Array.isArray(job.summary?.moved_items) ? (job.summary.moved_items as Array<{ src: string; dst: string; reason: string }>) : []}
-              {@const removedDirsList = Array.isArray(job.summary?.removed_dirs_list) ? (job.summary.removed_dirs_list as string[]) : []}
-              {#if skippedItems.length > 0 || unmatchedItems.length > 0 || movedItems.length > 0 || removedDirsList.length > 0}
+              {@const resultGroups = resolveJobGroups(job)}
+              {#if resultGroups.length > 0}
                 <div class="space-y-3 rounded-lg border border-line-subtle bg-surface-subtle p-3.5">
-                  {#if movedItems.length > 0}
+                  {#each resultGroups as grp, gIdx (`${grp.label_key}-${gIdx}`)}
                     <div>
-                      <h4 class="text-xs font-semibold text-ink">
-                        {job.dry_run
-                          ? m.jobs_planned_changes({ count: movedItems.length })
-                          : job.id === 'sync_plexmatch'
-                            ? m.jobs_created_files({ count: movedItems.length })
-                            : job.id === 'import_existing_media'
-                              ? m.jobs_imported_items({ count: movedItems.length })
-                              : m.jobs_moved_items({ count: movedItems.length })}
+                      <h4
+                        class={`text-xs font-semibold ${
+                          grp.tone === 'warn'
+                            ? 'text-warn-ink'
+                            : grp.kind === 'tags'
+                              ? 'text-ink-secondary'
+                              : 'text-ink'
+                        }`}
+                      >
+                        {formatGroupHeading(grp.label_key, grp.items.length)}
                       </h4>
-                      <div class="mt-1.5 max-h-48 divide-y divide-line-subtle/50 overflow-y-auto overflow-x-hidden text-xs">
-                        {#each movedItems as m, idx (`${m.src}-${idx}`)}
-                          <div class="py-1.5 first:pt-0.5 last:pb-0.5">
-                            <div class="break-all font-mono text-[11px] text-ink">
-                              <span class="text-ink-muted">{m.src}</span>
-                              <span class="mx-1.5 text-accent">→</span>
-                              <span>{m.dst}</span>
+                      {#if grp.kind === 'changes'}
+                        {@const changeItems = grp.items as Array<{ src: string; dst: string; reason?: string }>}
+                        <div class="mt-1.5 max-h-48 divide-y divide-line-subtle/50 overflow-y-auto overflow-x-hidden text-xs">
+                          {#each changeItems as item, idx (`${item.src}-${idx}`)}
+                            <div class="py-1.5 first:pt-0.5 last:pb-0.5">
+                              <div class="break-all font-mono text-[11px] text-ink">
+                                <span class="text-ink-muted">{item.src}</span>
+                                <span class="mx-1.5 text-accent">→</span>
+                                <span>{item.dst}</span>
+                              </div>
+                              {#if item.reason}
+                                <div class="mt-0.5 break-words text-[11px] text-ink-muted">{item.reason}</div>
+                              {/if}
                             </div>
-                            {#if m.reason}
-                              <div class="mt-0.5 break-words text-[11px] text-ink-muted">{m.reason}</div>
-                            {/if}
-                          </div>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
-
-                  {#if unmatchedItems.length > 0}
-                    <div>
-                      <h4 class="text-xs font-semibold text-warn-ink">
-                        {job.dry_run
-                          ? m.jobs_unmatched_items_plan({ count: unmatchedItems.length })
-                          : m.jobs_unmatched_items({ count: unmatchedItems.length })}
-                      </h4>
-                      <div class="mt-1.5 max-h-56 divide-y divide-line-subtle/50 overflow-y-auto overflow-x-hidden text-xs">
-                        {#each unmatchedItems as u, idx (`${u.path}-${idx}`)}
-                          <div class="py-1.5 first:pt-0.5 last:pb-0.5">
-                            <div class="break-all font-mono text-[11px] text-ink">{u.path}</div>
-                            <div class="mt-0.5 break-words text-[11px] text-ink-muted">
-                              <span class="font-semibold text-warn-ink">{u.case}</span>
-                              {#if u.reason} · {u.reason}{/if}
+                          {/each}
+                        </div>
+                      {:else if grp.kind === 'issues'}
+                        {@const issueItems = grp.items as Array<{ path: string; case?: string; reason?: string }>}
+                        <div class="mt-1.5 max-h-56 divide-y divide-line-subtle/50 overflow-y-auto overflow-x-hidden text-xs">
+                          {#each issueItems as item, idx (`${item.path}-${idx}`)}
+                            <div class="py-1.5 first:pt-0.5 last:pb-0.5">
+                              <div class="break-all font-mono text-[11px] text-ink">{item.path}</div>
+                              <div class="mt-0.5 break-words text-[11px] text-ink-muted">
+                                {#if item.case}
+                                  <span class="font-semibold text-warn-ink">{item.case}</span>
+                                {/if}
+                                {#if item.reason}{item.case ? ' · ' : ''}{item.reason}{/if}
+                              </div>
                             </div>
-                          </div>
-                        {/each}
-                      </div>
+                          {/each}
+                        </div>
+                      {:else if grp.kind === 'tags'}
+                        {@const tagItems = grp.items as string[]}
+                        <div class="mt-1 flex flex-wrap gap-1.5">
+                          {#each tagItems as tag (tag)}
+                            <Chip variant="code" shape="tag">{tag}</Chip>
+                          {/each}
+                        </div>
+                      {/if}
                     </div>
-                  {/if}
-
-                  {#if skippedItems.length > 0}
-                    <div>
-                      <h4 class="text-xs font-semibold text-warn-ink">
-                        {m.jobs_skipped_items({ count: skippedItems.length })}
-                      </h4>
-                      <div class="mt-1.5 max-h-56 divide-y divide-line-subtle/50 overflow-y-auto overflow-x-hidden text-xs">
-                        {#each skippedItems as s, idx (`${s.path}-${idx}`)}
-                          <div class="py-1.5 first:pt-0.5 last:pb-0.5">
-                            <div class="break-all font-mono text-[11px] text-ink">{s.path}</div>
-                            <div class="mt-0.5 break-words text-[11px] text-ink-muted">
-                              <span class="font-semibold text-warn-ink">{s.case}</span>
-                              {#if s.reason} · {s.reason}{/if}
-                            </div>
-                          </div>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
-
-                  {#if removedDirsList.length > 0}
-                    <div>
-                      <h4 class="text-xs font-semibold text-ink-secondary">
-                        {job.dry_run
-                          ? m.jobs_empty_dirs_plan({ count: removedDirsList.length })
-                          : m.jobs_empty_dirs_done({ count: removedDirsList.length })}
-                      </h4>
-                      <div class="mt-1 flex flex-wrap gap-1.5">
-                        {#each removedDirsList as dir (dir)}
-                          <Chip variant="code" shape="tag">{dir}</Chip>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
+                  {/each}
                 </div>
               {/if}
             {/if}

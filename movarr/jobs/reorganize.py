@@ -35,7 +35,7 @@ from ..core.parser import (
     resolve_folder_to_country,
 )
 from ..integrations import ArrClient, sync_plex_locations
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 
 def _is_media_item_dir(path: Path, video_exts: set[str] | frozenset[str]) -> bool:
@@ -609,4 +609,13 @@ class ReorganizeMediaJob(BaseJob):
             "moved_items": moved_items,
             "skipped_items": skipped_items,
             "removed_dirs_list": removed_dirs_list,
+            "groups": build_result_groups(
+                make_result_group("planned_changes" if dry_run else "moved_items", moved_items, kind="changes"),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+                make_result_group(
+                    "empty_dirs_plan" if dry_run else "empty_dirs_done",
+                    removed_dirs_list,
+                    kind="tags",
+                ),
+            ),
         }

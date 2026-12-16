@@ -84,6 +84,27 @@ class JobProgress:
         }
 
 
+def make_result_group(
+    label_key: str,
+    items: list[Any],
+    *,
+    kind: str = "changes",
+    tone: str = "default",
+) -> dict[str, Any]:
+    """Build a structured result group for WebUI rendering (changes | issues | tags)."""
+    return {
+        "label_key": label_key,
+        "kind": kind,
+        "tone": tone,
+        "items": items,
+    }
+
+
+def build_result_groups(*groups: dict[str, Any]) -> list[dict[str, Any]]:
+    """Filter out empty result groups while preserving order."""
+    return [g for g in groups if g.get("items")]
+
+
 class JobRunContext:
     """Structured progress and log sink passed into BaseJob.run()."""
 

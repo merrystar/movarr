@@ -19,7 +19,7 @@ from ..core.media_meta import (
 )
 from ..core.mover import _create_relative_symlink
 from ..core.state import StateStore
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 from .reorganize import resolve_category_scan_roots
 
 
@@ -559,4 +559,11 @@ class SyncRepairJob(BaseJob):
             "pruned_meta": pruned_meta,
             "pruned_records": pruned_records,
             "moved_items": actions_log,
+            "groups": build_result_groups(
+                make_result_group(
+                    "planned_changes" if dry_run else "synced_items",
+                    actions_log,
+                    kind="changes",
+                ),
+            ),
         }

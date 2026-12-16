@@ -10,7 +10,7 @@ from ..classifiers import AIDecisionRouter, Classification, build_metadata_route
 from ..core.config import Config, SettingsStore
 from ..core.state import StateStore
 from ..integrations import TransmissionClient
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 MoveCallback = Callable[
     [str, str, str, bool, str | None, str, int | None],
@@ -147,4 +147,8 @@ class ProcessExistingInboxJob(BaseJob):
             "skipped": len(skipped_items),
             "moved_items": moved_items,
             "skipped_items": skipped_items,
+            "groups": build_result_groups(
+                make_result_group("planned_changes" if dry_run else "moved_items", moved_items, kind="changes"),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+            ),
         }

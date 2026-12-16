@@ -10,7 +10,7 @@ from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
 from ..core.config import Config, SettingsStore
 from ..core.state import StateStore
 from ..integrations import TransmissionClient
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 
 class ScanInboxJob(BaseJob):
@@ -131,4 +131,8 @@ class ScanInboxJob(BaseJob):
             "skipped": len(skipped_items),
             "moved_items": planned_items,
             "skipped_items": skipped_items,
+            "groups": build_result_groups(
+                make_result_group("planned_changes", planned_items, kind="changes"),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+            ),
         }

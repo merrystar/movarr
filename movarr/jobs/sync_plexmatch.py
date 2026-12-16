@@ -9,7 +9,7 @@ from ..core.config import Config, SettingsStore
 from ..core.media_meta import read_meta, resolve_moved_item_category
 from ..core.state import StateStore
 from ..integrations import write_plexmatch_if_needed
-from .base import BaseJob, JobRunContext
+from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 
 
 class SyncPlexmatchJob(BaseJob):
@@ -162,4 +162,8 @@ class SyncPlexmatchJob(BaseJob):
             "skipped": len(skipped_items),
             "moved_items": created_items,
             "skipped_items": skipped_items,
+            "groups": build_result_groups(
+                make_result_group("planned_changes" if dry_run else "created_files", created_items, kind="changes"),
+                make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
+            ),
         }
