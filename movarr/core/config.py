@@ -856,6 +856,18 @@ class SettingsStore:
         if mb in ("local", "symlink", "ssh_linux", "ssh_windows"):
             cfg.move_backend = mb
         ints = self.data.get("integrations", {})
+        env_defaults: dict[str, str] | None = getattr(cfg, "_env_integration_defaults", None)
+        if env_defaults is None:
+            env_defaults = {
+                "plex_url": cfg.plex_url,
+                "radarr_url": cfg.radarr_url,
+                "sonarr_url": cfg.sonarr_url,
+                "transmission_url": cfg.transmission_url,
+                "qbittorrent_url": cfg.qbittorrent_url,
+                "transmission_inbox_root": cfg.transmission_inbox_root,
+                "qbittorrent_inbox_root": cfg.qbittorrent_inbox_root,
+            }
+            setattr(cfg, "_env_integration_defaults", env_defaults)
         for name, attr in (
             ("plex", "plex_url"),
             ("radarr", "radarr_url"),
@@ -864,15 +876,13 @@ class SettingsStore:
             ("qbittorrent", "qbittorrent_url"),
         ):
             url_val = str(ints.get(name, {}).get("url", "")).strip()
-            if url_val:
-                setattr(cfg, attr, url_val)
+            setattr(cfg, attr, url_val if url_val else env_defaults.get(attr, ""))
         for name, attr in (
             ("transmission", "transmission_inbox_root"),
             ("qbittorrent", "qbittorrent_inbox_root"),
         ):
             ir_val = str(ints.get(name, {}).get("inbox_root", "")).strip()
-            if ir_val:
-                setattr(cfg, attr, ir_val)
+            setattr(cfg, attr, ir_val if ir_val else env_defaults.get(attr, ""))
         # Normalize absolute category folders under media_dir back to clean relative subfolders
         changed = False
         for c in self.data.get("categories", []):
