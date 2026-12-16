@@ -100,6 +100,43 @@
     return qs ? `#${mMode}?${qs}` : `#${mMode}`;
   }
 
+  interface ReasonWarning {
+    label: string;
+    cls: string;
+  }
+
+  function classifyReasonWarning(reason: string | undefined): ReasonWarning | null {
+    const low = (reason || '').toLowerCase();
+    if (!low) return null;
+    if (
+      low.includes('duplicate item detected') ||
+      low.includes('duplicate folder') ||
+      low.includes('already exists')
+    ) {
+      return {
+        label: m.queue_warn_duplicate(),
+        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
+      };
+    }
+    if (low.includes('missing token:')) {
+      return {
+        label: m.queue_warn_missing_token(),
+        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
+      };
+    }
+    if (
+      low.includes('adult keyword') ||
+      low.includes('adult=true') ||
+      low.includes('adult content')
+    ) {
+      return {
+        label: m.queue_warn_adult(),
+        cls: 'border-danger-ink/20 bg-danger-soft text-danger-ink',
+      };
+    }
+    return null;
+  }
+
   let loadedMode = $state<'queue' | 'history' | null>(null);
   let statusFilter = $state('moved');
   let search = $state('');
@@ -786,6 +823,15 @@
                   : m.queue_suggested_prefix({ name: it.suggested })
                 : '-')}
             {@const isSelected = Boolean(selectedIds[it.id])}
+            {@const warnInfo = it.status !== 'moved' ? classifyReasonWarning(it.reason) : null}
+            {@const metaSummary = [
+              it.matched_title ? m.queue_matched_prefix({ title: it.matched_title }) : '',
+              it.tmdb_id ? `TMDB #${it.tmdb_id}` : '',
+              it.imdb_id ? `IMDb ${it.imdb_id}` : '',
+              !warnInfo && it.reason && it.status !== 'moved' ? it.reason : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             <tr class={isSelected ? 'bg-accent-soft/50 hover:bg-accent-soft/75' : 'hover:bg-surface-muted'}>
               <td class="px-3 py-3 align-top">
                 <input
@@ -804,16 +850,13 @@
               </td>
               <td class="min-w-[180px] px-3 py-3 align-top">
                 <div class="font-medium text-ink break-words">{it.name}</div>
-                {#if it.matched_title || it.tmdb_id || it.imdb_id || (it.reason && it.status !== 'moved')}
-                  <div class="mt-1 text-xs text-ink-muted">
-                    {[
-                      it.matched_title ? m.queue_matched_prefix({ title: it.matched_title }) : '',
-                      it.tmdb_id ? `TMDB #${it.tmdb_id}` : '',
-                      it.imdb_id ? `IMDb ${it.imdb_id}` : '',
-                      it.reason && it.status !== 'moved' ? it.reason : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                {#if metaSummary}
+                  <div class="mt-1 text-xs text-ink-muted">{metaSummary}</div>
+                {/if}
+                {#if warnInfo && it.reason}
+                  <div class={`mt-1.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-md border px-2 py-1 text-xs ${warnInfo.cls}`}>
+                    <span class="shrink-0 font-semibold">{warnInfo.label}</span>
+                    <span class="break-words opacity-90">{it.reason}</span>
                   </div>
                 {/if}
               </td>

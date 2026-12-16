@@ -620,7 +620,8 @@ class MovarrEngine:
                     locale=locale,
                     dest_rel_dir=dest_rel_dir or None,
                     title_folder_name=title_folder_name,
-                    auto_number_duplicates=self.settings.auto_number_duplicate_folders,
+                    # Auto-moves never silently append (2); manual moves from Queue/bots allow numbering
+                    auto_number_duplicates=not auto,
                     tmdb_id=tmdb_id,
                     imdb_id=imdb_id,
                     matched_title=matched_title,

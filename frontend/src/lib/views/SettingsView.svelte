@@ -2154,21 +2154,6 @@
             <span class="block text-xs text-ink-muted">{m.general_unknown_fallback_desc()}</span>
           </div>
         </div>
-
-        <div class="flex items-start gap-2.5 border-t border-line-subtle pt-4">
-          <input
-            type="checkbox"
-            checked={settings.general.auto_number_duplicate_folders ?? true}
-            onchange={(e) => {
-              settings.general.auto_number_duplicate_folders = (e.currentTarget as HTMLInputElement).checked;
-            }}
-            class="mt-0.5 cursor-pointer accent-accent"
-          />
-          <div>
-            <span class="block text-xs font-semibold text-ink">{m.general_auto_number_dup_title()}</span>
-            <span class="block text-xs text-ink-muted">{m.general_auto_number_dup_desc()}</span>
-          </div>
-        </div>
       </div>
     </div>
   </div>

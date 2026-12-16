@@ -115,7 +115,6 @@ export interface SettingsData {
     scan_interval_sec: number;
     stable_scans_required: number;
     allow_unknown_token_fallback: boolean;
-    auto_number_duplicate_folders?: boolean;
     title_parser: string;
     title_parsers: string[];
     custom_title_parser: string;

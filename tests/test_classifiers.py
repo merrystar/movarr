@@ -725,6 +725,51 @@ class TestClassifiers(unittest.TestCase):
             self.assertEqual(title_similarity("날씨의아이", "날씨의 아이"), 1.0)
             self.assertEqual(title_similarity("시간을달리는소녀", "시간을 달리는 소녀"), 1.0)
 
+    def test_classify_item_shared_exit_enforces_missing_token_guard_for_ai(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cfg = _make_cfg(td)
+            st = SettingsStore(cfg.settings_file)
+            st.data["general"]["allow_unknown_token_fallback"] = False
+            # Ensure Movies category requires {country}
+            st.data["categories"][0]["folder"] = "Movies/{country}"
+            st.save()
+
+            sample = d / "Mystery.Release.1080p.mkv"
+            sample.write_bytes(b"video")
+
+            class _EmptyMeta:
+                enabled = True
+                provider_name = "TMDB"
+                auto_confidence = 0.85
+
+                async def lookup(self, queries, year):
+                    return None, None
+
+            class _ConfidentAINoCountry:
+                enabled = True
+                provider_name = "Gemini"
+
+                async def classify(self, name, video_count, settings):
+                    return {
+                        "category": st.categories[0].id,
+                        "confidence": 0.95,
+                        "country": "",
+                        "reason": "Movie release",
+                        "provider": "Gemini",
+                    }
+
+            res = asyncio.run(classify_item(sample, cfg, st, _EmptyMeta(), _ConfidentAINoCountry()))
+            self.assertEqual(res.action, "ask")
+            self.assertIn("[missing token: {country}]", res.reason)
+
+            # When fallback is allowed, AI result remains auto with Other fallback
+            st.data["general"]["allow_unknown_token_fallback"] = True
+            st.save()
+            res_ok = asyncio.run(classify_item(sample, cfg, st, _EmptyMeta(), _ConfidentAINoCountry()))
+            self.assertEqual(res_ok.action, "auto")
+            self.assertEqual(res_ok.dest_rel_dir, "Movies/Other")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -475,7 +475,6 @@ def default_settings_dict() -> dict[str, Any]:
             "scan_interval_sec": 60,
             "stable_scans_required": 2,
             "allow_unknown_token_fallback": True,
-            "auto_number_duplicate_folders": True,
             "title_parser": "builtin",
             "title_parsers": ["builtin"],
             "custom_title_parser": "",
@@ -1066,10 +1065,6 @@ class SettingsStore:
     @property
     def allow_unknown_token_fallback(self) -> bool:
         return bool(self.data["general"].get("allow_unknown_token_fallback", True))
-
-    @property
-    def auto_number_duplicate_folders(self) -> bool:
-        return bool(self.data["general"].get("auto_number_duplicate_folders", True))
 
     @property
     def title_parsers(self) -> list[str]:

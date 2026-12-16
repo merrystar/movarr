@@ -108,6 +108,34 @@ async def classify_item(
     tmdb: BaseMetadataProvider,
     gemini: BaseDecisionProvider | AIDecisionRouter | None = None,
 ) -> Classification:
+    """Run the 3-stage classification pipeline with a shared exit guard for missing path tokens."""
+    res = await _classify_item_core(path, cfg, settings, tmdb, gemini)
+    if res.action == "auto" and res.category:
+        cat = settings.get_category(res.category)
+        if cat and not cat.is_adult_category:
+            dest_path, missing_toks = render_destination_path_with_missing(
+                cat.folder,
+                original_language=res.original_language or None,
+                origin_country=res.origin_country or None,
+                year=res.year,
+                primary_genre=res.primary_genre or None,
+                tmdb_language=cfg.tmdb_language,
+                home_country=settings.home_country,
+            )
+            res.dest_rel_dir = dest_path
+            if missing_toks and not settings.allow_unknown_token_fallback:
+                res.action = "ask"
+                res.reason = f"{res.reason} [missing token: {', '.join(missing_toks)}]"
+    return res
+
+
+async def _classify_item_core(
+    path: Path,
+    cfg: Config,
+    settings: SettingsStore,
+    tmdb: BaseMetadataProvider,
+    gemini: BaseDecisionProvider | AIDecisionRouter | None = None,
+) -> Classification:
     name = path.name
     video_exts = settings.video_extensions
 
@@ -387,21 +415,6 @@ async def classify_item(
             home_country=settings.home_country,
         ) or None
 
-    def _dest_for(cat_obj: Any) -> tuple[str, list[str]]:
-        if not cat_obj:
-            return "", []
-        raw_date = str(top.get("release_date") or top.get("first_air_date") or "")
-        item_year = int(raw_date[:4]) if len(raw_date) >= 4 and raw_date[:4].isdigit() else (top.get("year") or year)
-        return render_destination_path_with_missing(
-            cat_obj.folder,
-            original_language=top.get("original_language"),
-            origin_country=top.get("origin_country"),
-            year=item_year,
-            primary_genre=primary_genre,
-            tmdb_language=cfg.tmdb_language,
-            home_country=settings.home_country,
-        )
-
     locale = resolve_country_folder(
         top.get("original_language"),
         top.get("origin_country"),
@@ -439,12 +452,6 @@ async def classify_item(
             kind_lbl = f"{hit_provider} TV"
         else:
             kind_lbl = f"{hit_provider} Animation Movie" if is_animation else f"{hit_provider} Movie"
-        dest_path, missing_toks = _dest_for(matched_cat)
-        if missing_toks and not settings.allow_unknown_token_fallback:
-            action = "ask"
-            reason_suffix = f" [missing token: {', '.join(missing_toks)}]"
-        else:
-            reason_suffix = ""
         raw_date = str(top.get("release_date") or top.get("first_air_date") or "")
         item_year = int(raw_date[:4]) if len(raw_date) >= 4 and raw_date[:4].isdigit() else (top.get("year") or year)
         return Classification(
@@ -453,7 +460,7 @@ async def classify_item(
             category=matched_cat.id,
             locale=_locale_for(matched_cat),
             confidence=top["score"],
-            reason=f"{kind_lbl} ({top['title']}, {top['score']:.2f}){reason_suffix}{parser_via_suffix}",
+            reason=f"{kind_lbl} ({top['title']}, {top['score']:.2f}){parser_via_suffix}",
             matched_title=top["title"],
             original_title=str(top.get("original_title") or top.get("original_name") or ""),
             year=int(item_year) if item_year else None,
@@ -464,7 +471,6 @@ async def classify_item(
             primary_genre=primary_genre,
             tmdb_id=top_tmdb_id,
             imdb_id=str(top.get("imdb_id") or ""),
-            dest_rel_dir=dest_path,
         )
 
     # Case 4e (fallback): Primary metadata low confidence, tie, or no matching rule -> route to AI or ask user
