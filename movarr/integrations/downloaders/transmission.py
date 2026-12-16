@@ -47,7 +47,13 @@ class TransmissionClient(BaseDownloadClient):
         raw = f"{user}:{password}".encode("utf-8")
         return "Basic " + base64.b64encode(raw).decode("ascii")
 
-    async def _rpc(self, method: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _rpc(
+        self,
+        method: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        timeout_sec: float = 10,
+    ) -> dict[str, Any]:
         payload = {"method": method, "arguments": arguments or {}}
         for _ in range(2):
             headers: dict[str, str] = {}
@@ -61,7 +67,7 @@ class TransmissionClient(BaseDownloadClient):
                 self.cfg.transmission_url,
                 json=payload,
                 headers=headers,
-                timeout=aiohttp.ClientTimeout(total=10),
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
             ) as resp:
                 if resp.status == 409:
                     self._session_id = resp.headers.get("X-Transmission-Session-Id", "")
@@ -74,7 +80,7 @@ class TransmissionClient(BaseDownloadClient):
         if not self.enabled:
             return False
         try:
-            await self._rpc("session-get", {"fields": ["version"]})
+            await self._rpc("session-get", {"fields": ["version"]}, timeout_sec=3)
             return True
         except Exception:
             return False

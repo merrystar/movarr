@@ -59,7 +59,7 @@ class QBittorrentClient(BaseDownloadClient):
     def _api_key(self) -> str:
         return (self.cfg.qbittorrent_api_key or "").strip()
 
-    async def _login(self) -> bool:
+    async def _login(self, *, timeout_sec: float = 10) -> bool:
         if not self.enabled:
             return False
         if self._api_key():
@@ -73,7 +73,7 @@ class QBittorrentClient(BaseDownloadClient):
                     "username": self.cfg.qbittorrent_user,
                     "password": self.cfg.qbittorrent_pass,
                 },
-                timeout=aiohttp.ClientTimeout(total=10),
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
             ) as resp:
                 if resp.status != 200:
                     return False
@@ -95,6 +95,7 @@ class QBittorrentClient(BaseDownloadClient):
         *,
         data: Any = None,
         params: dict[str, str] | None = None,
+        timeout_sec: float = 12,
     ) -> tuple[int, str, Any]:
         req_fn = self.session.get if method == "GET" else self.session.post
         api_key = self._api_key()
@@ -105,7 +106,7 @@ class QBittorrentClient(BaseDownloadClient):
                 data=data,
                 params=params,
                 headers={"Authorization": f"Bearer {api_key}"},
-                timeout=aiohttp.ClientTimeout(total=12),
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
             ) as resp:
                 text = await resp.text()
                 parsed_json = None
@@ -119,14 +120,14 @@ class QBittorrentClient(BaseDownloadClient):
         # Case 2: Traditional cookie-based login authentication (qBittorrent v4.x / v5.0-5.1)
         for attempt in range(2):
             if attempt == 1 or (not self._sid_cookie and (self.cfg.qbittorrent_user or self.cfg.qbittorrent_pass)):
-                if not await self._login():
+                if not await self._login(timeout_sec=timeout_sec):
                     return 403, "Login failed", None
             async with req_fn(
                 f"{self._base}{path}",
                 data=data,
                 params=params,
                 cookies=self._cookies(),
-                timeout=aiohttp.ClientTimeout(total=12),
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
             ) as resp:
                 if resp.status == 403 and attempt == 0:
                     self._sid_cookie = ""
@@ -145,7 +146,7 @@ class QBittorrentClient(BaseDownloadClient):
         if not self.enabled:
             return False
         try:
-            status, text, _ = await self._request("GET", "/api/v2/app/version")
+            status, text, _ = await self._request("GET", "/api/v2/app/version", timeout_sec=3)
             return status == 200 and bool(text.strip())
         except Exception:
             return False

@@ -538,9 +538,9 @@
   }
 
   async function loadAll() {
-    const [sRes, stRes, secRes, itemsRes, genresRes] = await Promise.all([
+    // Load local state first so slow/unreachable external integrations never block initial UI render
+    const [sRes, secRes, itemsRes, genresRes] = await Promise.all([
       fetch('/api/settings'),
-      fetch('/api/status'),
       fetch('/api/secrets'),
       fetch('/api/items'),
       fetch('/api/genres'),
@@ -553,9 +553,6 @@
     settings = sData;
     savedSettingsJson = JSON.stringify(sData);
     secretDrafts = {};
-    const stJson = stRes.ok ? await stRes.json() : {};
-    services = stJson.services || {};
-    updateAvailable = Boolean(stJson.update_available);
     secrets = secRes.ok ? ((await secRes.json()).secrets || []) : [];
     const itemsJson = itemsRes.ok ? await itemsRes.json() : {};
     items = itemsJson.items || [];
@@ -570,7 +567,8 @@
         }));
       }
     }
-    await refreshAllAiModels();
+    void refreshStatus();
+    void refreshAllAiModels();
   }
 
   async function saveAllSettings(): Promise<boolean> {
