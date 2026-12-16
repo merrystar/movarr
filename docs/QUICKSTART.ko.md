@@ -36,7 +36,21 @@ services:
 
 `docker compose up -d`로 바로 실행할 수 있습니다.
 
-> **풀스택 예시:** **Movarr + qBittorrent(또는 Transmission) + Radarr + Sonarr + Bazarr**를 단일 `/data` 마운트와 통일된 `PUID`/`PGID`/`UMASK`로 묶은 통합 예시는 [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml)을 참고하세요.
+> **풀스택 예시:** **Movarr + Transmission(또는 qBittorrent) + Radarr + Sonarr + Bazarr**를 단일 저장소 마운트와 통일된 `PUID`/`PGID`/`UMASK`로 묶은 통합 예시는 [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml)과 [`examples/.env.full-stack.example`](../examples/.env.full-stack.example)을 참고하세요. `.env.full-stack.example`을 `.env`로 복사해 값만 맞추면 기본적으로 `docker-compose.full-stack.yml` 파일은 직접 수정할 필요가 없습니다.
+>
+> <details>
+> <summary><strong>풀스택 실행 후 초기 설정 4단계</strong></summary>
+>
+> 서비스 URL과 경로 매핑(`TRANSMISSION_URL`, `RADARR_URL`, `SONARR_URL`, `*_ROOT`)은 이미 `From env`로 자동 채워지므로 아래 인증·API 키만 입력하면 됩니다.
+>
+> 1. **Movarr (`:8787`)**: 초기 설정 마법사를 완료한 뒤 **설정 → 분류기**에 **TMDB** 키를 입력합니다.
+> 2. **Transmission (`:9091`) 또는 qBittorrent (`:8080`)**:
+>    - **Transmission (기본)**: 별도 계정을 설정하지 않았다면 비밀번호 없이 바로 동작하므로 Movarr의 **설정 → 연동 → Transmission**을 활성화하기만 하면 됩니다.
+>    - **qBittorrent (선택)**: `docker-compose.full-stack.yml`에서 `qbittorrent` 서비스와 `QBITTORRENT_*` 줄의 주석을 해제(`transmission`은 주석 처리)한 뒤, `docker logs qbittorrent`로 최초 임시 비밀번호를 확인(qBittorrent 4.6+ 기본 보안 정책)해 로그인 후 비밀번호를 변경(또는 API Key 발급)하고 Movarr의 **설정 → 연동 → qBittorrent**에 입력합니다.
+> 3. **Radarr (`:7878`) & Sonarr (`:8989`)**: 각 앱의 **Settings → General**에서 API Key를 복사해 Movarr의 **설정 → 연동 → Radarr / Sonarr**에 입력하고 자동 등록 카테고리를 지정합니다.
+> 4. **Bazarr (`:6767`)**: `http://radarr:7878` · `http://sonarr:8989`와 각 API Key를 연결하고 자막 공급자 및 언어 프로필을 설정합니다.
+>
+> </details>
 
 ### 방법 B: Python 가상환경 (Linux / macOS / Windows)
 

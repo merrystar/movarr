@@ -1,17 +1,19 @@
 # Full self-hosted media stack example:
-#   Movarr + qBittorrent (or Transmission) + Radarr + Sonarr + Bazarr
+#   Movarr + Transmission (or qBittorrent) + Radarr + Sonarr + Bazarr
+#
+# You normally do NOT need to edit this file directly:
+#   cp .env.full-stack.example .env   # Adjust STORAGE_ROOT, TZ, PUID, PGID, etc.
+#   docker compose -f docker-compose.full-stack.yml up -d
 #
 # Key principles:
-#   1. All services mount the SAME parent directory (`/mnt/storage:/data`) so
-#      moves between `/data/inbox` and `/data/media` are instant atomic renames
-#      and paths stay 1:1 identical across containers.
-#   2. All services share the same PUID / PGID / UMASK so Radarr, Sonarr, and
-#      Bazarr can read/write media & subtitle files without permission errors.
-#   3. In Movarr WebUI (Settings -> Integrations), use Docker service names as URLs:
-#        - qBittorrent: http://qbittorrent:8080  (or Transmission: http://transmission:9091/transmission/rpc)
-#        - Radarr:      http://radarr:7878
-#        - Sonarr:      http://sonarr:8989
-#      Connect Bazarr directly to http://radarr:7878 and http://sonarr:8989 for automatic subtitles.
+#   1. Movarr, Radarr, Sonarr, and Bazarr mount the SAME parent directory
+#      (`${STORAGE_ROOT:-/mnt/storage}:/data`) so moves between `/data/inbox`
+#      and `/data/media` are instant atomic renames and media paths stay 1:1.
+#   2. Transmission (`/downloads/complete`) and qBittorrent (`/downloads`) mount
+#      straight into their image default download folders, mapped back to Movarr
+#      via `TRANSMISSION_INBOX_ROOT` / `QBITTORRENT_INBOX_ROOT`.
+#   3. All services share the same PUID / PGID / UMASK to avoid permission issues.
+#   4. Connect Bazarr directly to http://radarr:7878 and http://sonarr:8989 for subtitles.
 
 services:
   movarr:
@@ -21,61 +23,61 @@ services:
     ports:
       - "8787:8787"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
       - INBOX_DIR=/data/inbox
       - MEDIA_DIR=/data/media
       - MOVE_BACKEND=local
-      - WEB_UI_PUBLIC_URL=http://localhost:8787
-      - QBITTORRENT_URL=http://qbittorrent:8080
-      - QBITTORRENT_INBOX_ROOT=/data/inbox
-      # - TRANSMISSION_URL=http://transmission:9091/transmission/rpc
-      # - TRANSMISSION_INBOX_ROOT=/data/inbox
+      - WEB_UI_PUBLIC_URL=${WEB_UI_PUBLIC_URL:-http://localhost:8787}
+      - TRANSMISSION_URL=http://transmission:9091/transmission/rpc
+      - TRANSMISSION_INBOX_ROOT=/downloads/complete
+      # - QBITTORRENT_URL=http://qbittorrent:8080
+      # - QBITTORRENT_INBOX_ROOT=/downloads
       - RADARR_URL=http://radarr:7878
       - RADARR_MEDIA_ROOT=/data/media
       - SONARR_URL=http://sonarr:8989
       - SONARR_MEDIA_ROOT=/data/media
     volumes:
       - ./config/movarr:/config
-      - /mnt/storage:/data
+      - ${STORAGE_ROOT:-/mnt/storage}:/data
 
-  qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:latest
-    container_name: qbittorrent
+  transmission:
+    image: lscr.io/linuxserver/transmission:latest
+    container_name: transmission
     restart: unless-stopped
     ports:
-      - "8080:8080"
-      - "6881:6881"
-      - "6881:6881/udp"
+      - "9091:9091"
+      - "51413:51413"
+      - "51413:51413/udp"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
-      - WEBUI_PORT=8080
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
-      - ./config/qbittorrent:/config
-      - /mnt/storage:/data   # Set default save path to /data/inbox in qBittorrent WebUI
+      - ./config/transmission:/config
+      - ${STORAGE_ROOT:-/mnt/storage}/inbox:/downloads/complete
+      - ${STORAGE_ROOT:-/mnt/storage}/incomplete:/downloads/incomplete
 
-  # Optional alternative to qBittorrent:
-  # transmission:
-  #   image: lscr.io/linuxserver/transmission:latest
-  #   container_name: transmission
+  # qbittorrent:
+  #   image: lscr.io/linuxserver/qbittorrent:latest
+  #   container_name: qbittorrent
   #   restart: unless-stopped
   #   ports:
-  #     - "9091:9091"
-  #     - "51413:51413"
-  #     - "51413:51413/udp"
+  #     - "8080:8080"
+  #     - "6881:6881"
+  #     - "6881:6881/udp"
   #   environment:
-  #     - PUID=1000
-  #     - PGID=1000
-  #     - UMASK=002
-  #     - TZ=Asia/Seoul
+  #     - PUID=${PUID:-1000}
+  #     - PGID=${PGID:-1000}
+  #     - UMASK=${UMASK:-002}
+  #     - TZ=${TZ:-Asia/Seoul}
+  #     - WEBUI_PORT=8080
   #   volumes:
-  #     - ./config/transmission:/config
-  #     - /mnt/storage:/data   # Set download-dir to /data/inbox in settings.json
+  #     - ./config/qbittorrent:/config
+  #     - ${STORAGE_ROOT:-/mnt/storage}/inbox:/downloads
 
   radarr:
     image: lscr.io/linuxserver/radarr:latest
@@ -84,13 +86,13 @@ services:
     ports:
       - "7878:7878"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
       - ./config/radarr:/config
-      - /mnt/storage:/data
+      - ${STORAGE_ROOT:-/mnt/storage}:/data
 
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
@@ -99,13 +101,13 @@ services:
     ports:
       - "8989:8989"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
       - ./config/sonarr:/config
-      - /mnt/storage:/data
+      - ${STORAGE_ROOT:-/mnt/storage}:/data
 
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
@@ -114,10 +116,10 @@ services:
     ports:
       - "6767:6767"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - UMASK=002
-      - TZ=Asia/Seoul
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
       - ./config/bazarr:/config
-      - /mnt/storage:/data
+      - ${STORAGE_ROOT:-/mnt/storage}:/data
