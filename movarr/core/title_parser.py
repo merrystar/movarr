@@ -19,6 +19,10 @@ DEFAULT_VIDEO_EXTENSIONS: frozenset[str] = frozenset({
     ".mpg", ".mpeg", ".vob", ".flv", ".f4v", ".ogm", ".ogv", ".mts", ".asf", ".rm", ".rmvb",
 })
 
+DEFAULT_SUBTITLE_EXTENSIONS: frozenset[str] = frozenset({
+    ".srt", ".ass", ".ssa", ".smi", ".vtt", ".sub", ".idx", ".sup",
+})
+
 # Alphanumeric & script-specific word-boundary helpers (also match across underscores like _RJ123456_ or _S01E01_)
 # Includes Latin-1 Supplement (À-Ö, Ø-ö, ø-ÿ) and Latin Extended-A/B (Ā-ɏ) for European titles
 _LATIN_ALNUM = r"a-zA-Z0-9\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F"
@@ -99,6 +103,10 @@ _EPISODE_PATTERNS = [
     rf"{_KO_WB_L}(?:제\s*)?\d{{1,3}}\s*[화회]{_KO_WB_R}",
     # Cyrillic (Russian)
     rf"{_RU_WB_L}(?:Серия\s*\d{{1,3}}|\d{{1,3}}\s*серия){_RU_WB_R}",
+    # Anime OVA / OAD / SP numbered episodes (e.g. "OAD 02", "OVA 01", "SP 03")
+    rf"{_WB_L}(?:OVA|OAD|SP)\s*\d{{1,3}}(?:v\d)?{_WB_R}",
+    # Bracketed 2-3 digit anime episode number (e.g. "[12]", "[01v2]"), excluding years & resolutions
+    r"\[(?!(?:480|720)\])\d{2,3}(?:v\d)?\]",
 ]
 
 _TV_PATTERNS = [
@@ -107,6 +115,7 @@ _TV_PATTERNS = [
 
 _TITLE_TAIL_ONLY_PATTERNS = [
     rf"\s+{_DASH_CHARS}\s+\d{{1,3}}(?:v\d)?\b",
+    rf"\s*{_DASH_CHARS}?\s*\bSpecial\s*\d{{1,3}}(?:v\d)?\b",
     rf"\s*(?:{_DASH_CHARS}?\s*\b{_PACK_TOKEN}\s*)?\+\s*{_PACK_TOKEN}\b",
 ]
 
@@ -128,11 +137,11 @@ _RELEASE_NOISE_GROUPS: tuple[tuple[str, ...], ...] = (
     # Source / rip type
     ("bluray", "blu-ray", "bdrip", "bdremux", "brrip", "bd", "box", "web-dl", "webrip", "dvdrip", "dvd", "hdtv", "remux", "raw", "nondrm", "drm", "series"),
     # Video codec / color
-    ("x264", "x265", r"h\.?264", r"h\.?265", "hevc", "avc", "xvid", "divx", "av1", "10bit", "8bit", "hdr10?", "dv"),
+    ("x264", "x265", r"h\.?264", r"h\.?265", "hevc", "avc", "xvid", "divx", "av1", r"(?:8|10|12)bits?", "hdr10?", "dv"),
     # Audio codec / channels
     ("aac", "ac3", "eac3", r"dts(?:-hd)?", "flac", "opus", "mp3", "truehd", "atmos", r"ddp?\d\.\d", r"5\.1", r"2\.0"),
     # Language / edition / pack tags
-    (r"dual\s*audio", "multi", "eng", "jpn", "kor", "sub", "subs", "dub", "dubbed", "repack", "proper", "extended", "unrated", r"directors?\.?cut", "complete", "batch", "pack", "ova", "oad", "specials?"),
+    (r"dual\s*audio", "multi", r"multi-?subs?", "vostfr", "vost", "vff", "vfq", "truefrench", "eng", "jpn", "kor", "sub", "subs", "dub", "dubbed", "repack", "proper", "extended", "unrated", r"directors?\.?cut", "complete", "batch", "pack", "ova", "oad", "specials?"),
 )
 
 _RELEASE_NOISE_RE = re.compile(
@@ -336,9 +345,26 @@ def has_tv_pattern(name: str) -> bool:
     return any(p.search(name) for p in _TV_PATTERNS)
 
 
+_SUBTITLE_LANG_TAG_RE = re.compile(
+    r"\.(?:scjp|tcjp|jpsc|jptc|sc|tc|chs|cht|jpn?|ja|kor?|kr|eng?|en|fre?|fr|ger?|de|spa?|es|ita?|it|rus?|ru|zh(?:-cn|-tw|-hans|-hant)?|cn|tw|default|forced|sdh|hi|cc)$",
+    re.IGNORECASE,
+)
+
+
 def _strip_video_ext(name: str, video_exts: set[str] | frozenset[str] | None = None) -> str:
     exts = video_exts if video_exts is not None else DEFAULT_VIDEO_EXTENSIONS
-    return Path(name).stem if Path(name).suffix.lower() in exts else name
+    suf = Path(name).suffix.lower()
+    if suf in exts:
+        return Path(name).stem
+    if suf in DEFAULT_SUBTITLE_EXTENSIONS:
+        stem = Path(name).stem
+        while True:
+            stripped = _SUBTITLE_LANG_TAG_RE.sub("", stem)
+            if stripped == stem:
+                break
+            stem = stripped
+        return stem
+    return name
 
 
 def parse_year(name: str, video_exts: set[str] | frozenset[str] | None = None) -> int | None:

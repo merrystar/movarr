@@ -477,6 +477,49 @@ class TestParser(unittest.TestCase):
             adult_cat = CategoryRule.from_dict({"id": "h", "name": "H", "folder": "H", "tmdb_rule": {"enabled": True, "adult": "only"}})
             self.assertFalse(is_meta_unmatched({"name": "Unmatched", "dst_path": str(unmatched_dir)}, Path(td), cat=adult_cat))
 
+    def test_vostfr_10bits_oad_and_subtitle_lang_tags(self) -> None:
+        from movarr.core.parser import find_sidecar_subtitles
+
+        self.assertEqual(
+            parse_titles("[Onii-ChanSub] Himouto! Umaru-chan - OAD 02 Vostfr (FHD 1080p 10bits).mkv"),
+            ["Himouto! Umaru-chan"],
+        )
+        self.assertTrue(
+            has_tv_pattern("[Onii-ChanSub] Himouto! Umaru-chan - OAD 02 Vostfr (FHD 1080p 10bits).mkv")
+        )
+        self.assertEqual(
+            parse_titles("[DBD-Raws][干物妹！小埋][第一季+第二季(R)+OAD][1080P][BDRip][HEVC-10bit][简繁外挂][FLAC][MKV]"),
+            ["干物妹！小埋"],
+        )
+        self.assertEqual(
+            parse_titles("[DBD-Raws][Himouto! Umaru-chan][12][1080P][BDRip][HEVC-10bit][FLAC+AC3].scjp.ass"),
+            ["Himouto! Umaru-chan"],
+        )
+        self.assertTrue(
+            has_tv_pattern("[DBD-Raws][Himouto! Umaru-chan][12][1080P][BDRip][HEVC-10bit][FLAC+AC3].scjp.ass")
+        )
+        self.assertFalse(
+            has_tv_pattern("[MovarrLab] Spirited Away [2001] [1080p].mkv")
+        )
+        self.assertEqual(
+            parse_titles("[DBD-Raws][Himouto! Umaru-chan][12][1080P][BDRip][HEVC-10bit][FLAC+AC3].tcjp.ass"),
+            ["Himouto! Umaru-chan"],
+        )
+
+        # Sidecar subtitle matcher recognizes .sc.ass, .tc.ass, .scjp.ass, .tcjp.ass
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stem = "[DBD-Raws][Himouto! Umaru-chan][12][1080P][BDRip][HEVC-10bit][FLAC+AC3]"
+            vid = root / f"{stem}.mkv"
+            vid.write_bytes(b"v")
+            expected = []
+            for suf in (".sc.ass", ".tc.ass", ".scjp.ass", ".tcjp.ass"):
+                sub = root / f"{stem}{suf}"
+                sub.write_bytes(b"s")
+                expected.append(sub.name)
+            found = sorted(p.name for p in find_sidecar_subtitles(vid))
+            self.assertEqual(found, sorted(expected))
+
 
 if __name__ == "__main__":
     unittest.main()
