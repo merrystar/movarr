@@ -212,9 +212,19 @@ class QBittorrentClient(BaseDownloadClient):
         if save_path.strip():
             form.add_field("savepath", save_path.strip())
         try:
-            status, text, _ = await self._request("POST", "/api/v2/torrents/add", data=form)
-            if status == 200 and text.strip().lower() in ("ok.", "ok", ""):
-                return True, f"Added to qBittorrent: {filename or 'torrent'}"
+            status, text, parsed = await self._request("POST", "/api/v2/torrents/add", data=form)
+            if status == 200:
+                # Case 1: Legacy plain-text response (qBittorrent v4.x / v5.0-5.1)
+                if text.strip().lower() in ("ok.", "ok", ""):
+                    return True, f"Added to qBittorrent: {filename or 'torrent'}"
+                # Case 2: Structured JSON response (qBittorrent v5.2+ Web API)
+                if isinstance(parsed, dict):
+                    succ = int(parsed.get("success_count") or 0)
+                    pend = int(parsed.get("pending_count") or 0)
+                    fail = int(parsed.get("failure_count") or 0)
+                    added_ids = parsed.get("added_torrent_ids")
+                    if succ > 0 or pend > 0 or (isinstance(added_ids, list) and len(added_ids) > 0 and fail == 0):
+                        return True, f"Added to qBittorrent: {filename or 'torrent'}"
             return False, f"qBittorrent rejected torrent (HTTP {status}): {text.strip()}"
         except Exception as exc:
             return False, f"qBittorrent add failed: {exc}"
