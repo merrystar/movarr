@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import aiohttp
 
@@ -310,6 +311,31 @@ async def sync_plex_locations(
 # Radarr / Sonarr v3 API Auto-Registration
 # ---------------------------------------------------------------------------
 
+ArrAddStatus = Literal["added", "exists", "error"]
+
+
+def _parse_arr_error(body: str, exists_codes: set[str]) -> tuple[bool, str]:
+    """Parse Radarr/Sonarr v3 HTTP error JSON; return (is_already_exists, concise_error_message)."""
+    try:
+        parsed = json.loads(body)
+    except Exception:
+        return False, body.strip()[:200]
+    entries = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+    messages: list[str] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("errorCode") or "").strip()
+        if code in exists_codes:
+            return True, ""
+        msg = str(item.get("errorMessage") or item.get("message") or "").strip()
+        if msg:
+            messages.append(msg)
+    if messages:
+        return False, "; ".join(messages)[:240]
+    return False, body.strip()[:200]
+
+
 class ArrClient:
     """Auto-registers moved movies/series into Radarr or Sonarr (monitored=False) for subtitle automation."""
 
@@ -500,20 +526,20 @@ class ArrClient:
         rel_full = f"{rel_dir.strip('/')}/{item_name}"
         if cat.arr_type == "radarr" and tmdb_id:
             svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.radarr_media_root, rel_full)
-            ok = await self._add_radarr_movie(tmdb_id, svc_path)
-            return " (added to Radarr)" if ok else ""
+            status, _ = await self.add_radarr_movie(tmdb_id, svc_path)
+            return " (added to Radarr)" if status == "added" else ""
 
         if cat.arr_type == "sonarr":
             svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.sonarr_media_root, rel_full)
-            ok = await self._add_sonarr_series(tmdb_id, tvdb_id, svc_path)
-            return " (added to Sonarr)" if ok else ""
+            status, _ = await self.add_sonarr_series(tmdb_id, tvdb_id, svc_path)
+            return " (added to Sonarr)" if status == "added" else ""
 
         return ""
 
-    async def _add_radarr_movie(self, tmdb_id: int, service_path: str) -> bool:
+    async def add_radarr_movie(self, tmdb_id: int, service_path: str) -> tuple[ArrAddStatus, str]:
         key = self.radarr_api_key()
         if not self.cfg.radarr_url or not key:
-            return False
+            return "error", "Radarr URL or API key not configured"
         base = self.cfg.radarr_url.rstrip("/")
         headers = {"X-Api-Key": key}
         try:
@@ -524,10 +550,10 @@ class ArrClient:
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 if resp.status != 200:
-                    return False
+                    return "error", f"Radarr lookup failed (HTTP {resp.status})"
                 movie = await resp.json()
             if not isinstance(movie, dict) or not movie.get("tmdbId"):
-                return False
+                return "error", f"Movie tmdb:{tmdb_id} not found in Radarr lookup"
 
             movie["path"] = service_path
             movie["qualityProfileId"] = int(movie.get("qualityProfileId") or 1)
@@ -549,27 +575,28 @@ class ArrClient:
                     if isinstance(created, dict) and created.get("id"):
                         await self._trigger_command("radarr", {"name": "RescanMovie", "movieId": int(created["id"])})
                     log.info("Registered movie tmdb=%s in Radarr at %s", tmdb_id, service_path)
-                    return True
+                    return "added", ""
                 body = await post_resp.text()
-                if "already" in body.lower():
-                    return True
-                log.warning("Radarr add movie failed (HTTP %s): %s", post_resp.status, body[:200])
-                return False
+                is_exists, err_msg = _parse_arr_error(body, {"MovieExistsValidator"})
+                if is_exists:
+                    return "exists", ""
+                log.warning("Radarr add movie failed (HTTP %s): %s", post_resp.status, err_msg)
+                return "error", f"HTTP {post_resp.status}: {err_msg}"
         except Exception as exc:
             log.warning("Radarr register error for tmdb=%s: %s", tmdb_id, exc)
-            return False
+            return "error", str(exc)
 
-    async def _add_sonarr_series(
+    async def add_sonarr_series(
         self, tmdb_id: int | None, tvdb_id: int | None, service_path: str
-    ) -> bool:
+    ) -> tuple[ArrAddStatus, str]:
         key = self.sonarr_api_key()
         if not self.cfg.sonarr_url or not key:
-            return False
+            return "error", "Sonarr URL or API key not configured"
         base = self.cfg.sonarr_url.rstrip("/")
         headers = {"X-Api-Key": key}
         term = f"tvdb:{tvdb_id}" if tvdb_id else (f"tmdb:{tmdb_id}" if tmdb_id else "")
         if not term:
-            return False
+            return "error", "Missing tvdb_id and tmdb_id"
         try:
             async with self.session.get(
                 f"{base}/api/v3/series/lookup",
@@ -578,10 +605,10 @@ class ArrClient:
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 if resp.status != 200:
-                    return False
+                    return "error", f"Sonarr lookup failed (HTTP {resp.status})"
                 results = await resp.json()
             if not isinstance(results, list) or not results:
-                return False
+                return "error", f"Series {term} not found in Sonarr lookup"
             series = results[0]
             series["path"] = service_path
             series["qualityProfileId"] = int(series.get("qualityProfileId") or 1)
@@ -603,12 +630,13 @@ class ArrClient:
                     if isinstance(created, dict) and created.get("id"):
                         await self._trigger_command("sonarr", {"name": "RescanSeries", "seriesId": int(created["id"])})
                     log.info("Registered series %s in Sonarr at %s", term, service_path)
-                    return True
+                    return "added", ""
                 body = await post_resp.text()
-                if "already" in body.lower():
-                    return True
-                log.warning("Sonarr add series failed (HTTP %s): %s", post_resp.status, body[:200])
-                return False
+                is_exists, err_msg = _parse_arr_error(body, {"SeriesExistsValidator"})
+                if is_exists:
+                    return "exists", ""
+                log.warning("Sonarr add series failed (HTTP %s): %s", post_resp.status, err_msg)
+                return "error", f"HTTP {post_resp.status}: {err_msg}"
         except Exception as exc:
             log.warning("Sonarr register error for %s: %s", term, exc)
-            return False
+            return "error", str(exc)

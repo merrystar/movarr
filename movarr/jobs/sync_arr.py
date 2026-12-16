@@ -220,16 +220,21 @@ class SyncArrJob(BaseJob):
                         registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
                     else:
                         try:
-                            note = await arr.register_if_applicable(cat_for_arr, rel_dir, leaf_name, country, tmdb_id, None)
-                            if note:
+                            add_status, add_err = await arr.add_radarr_movie(tmdb_id, expected_svc_path)
+                            if add_status == "added":
                                 existing_radarr[tmdb_id] = {"tmdbId": tmdb_id, "path": expected_svc_path}
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Radarr: {title} (tmdb:{tmdb_id})")
                                 registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
-                            else:
+                            elif add_status == "exists":
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
+                            else:
+                                error_count += 1
+                                ctx.inc_metric("errors")
+                                ctx.log("ERROR", f"[FAIL] Radarr {title} (tmdb:{tmdb_id}): {add_err}")
+                                skipped_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {add_err}"})
                         except Exception as exc:
                             error_count += 1
                             ctx.inc_metric("errors")
@@ -275,16 +280,21 @@ class SyncArrJob(BaseJob):
                             ctx.inc_metric("planned")
                             registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
                         else:
-                            note = await arr.register_if_applicable(cat_for_arr, rel_dir, leaf_name, country, tmdb_id, tvdb_id)
-                            if note:
+                            add_status, add_err = await arr.add_sonarr_series(tmdb_id, tvdb_id, expected_svc_path)
+                            if add_status == "added":
                                 existing_sonarr[tvdb_id] = {"tvdbId": tvdb_id, "path": expected_svc_path}
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Sonarr: {title} (tvdb:{tvdb_id})")
                                 registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
-                            else:
+                            elif add_status == "exists":
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
+                            else:
+                                error_count += 1
+                                ctx.inc_metric("errors")
+                                ctx.log("ERROR", f"[FAIL] Sonarr {title} (tvdb:{tvdb_id}): {add_err}")
+                                skipped_items.append({"path": expected_svc_path, "case": "Sonarr Error", "reason": f"{title} (tvdb:{tvdb_id}) — {add_err}"})
                     except Exception as exc:
                         error_count += 1
                         ctx.inc_metric("errors")

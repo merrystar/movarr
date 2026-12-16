@@ -438,9 +438,9 @@ class TestDownloadersAndJobs(unittest.TestCase):
                     return {}
                 def should_register(self, cat, locale):
                     return True
-                async def register_if_applicable(self, cat, rel_dir, leaf, country, tmdb_id, tvdb_id):
+                async def add_radarr_movie(self, tmdb_id, service_path):
                     registered_calls.append(int(tmdb_id))
-                    return " (added to Radarr)"
+                    return "added", ""
                 async def update_radarr_movie_path(self, movie, new_path):
                     updated_calls.append((int(movie["tmdbId"]), new_path))
                     return True
@@ -463,6 +463,21 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertEqual(res["updated"], 1)
             self.assertEqual(res["already_ok"], 1)
             self.assertEqual(res["skipped"], 1)
+
+            # Verify _parse_arr_error distinguishes true duplicate movie vs path-already-used error
+            from movarr.integrations.clients import _parse_arr_error
+
+            is_exists, _ = _parse_arr_error(
+                '[{"propertyName":"TmdbId","errorMessage":"This movie has already been added","errorCode":"MovieExistsValidator"}]',
+                {"MovieExistsValidator"},
+            )
+            self.assertTrue(is_exists)
+            is_exists_path, err_msg = _parse_arr_error(
+                '[{"propertyName":"Path","errorMessage":"Path is already configured for another movie","errorCode":"MoviePathValidator"}]',
+                {"MovieExistsValidator"},
+            )
+            self.assertFalse(is_exists_path)
+            self.assertIn("already configured", err_msg)
 
     def test_import_existing_media_job_registers_matched_and_unmatched_separately(self) -> None:
         from unittest.mock import patch
