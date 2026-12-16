@@ -146,6 +146,7 @@
   "jobs_unmatched_items": "메타데이터 미매칭으로 가져온 항목 ({count})",
   "jobs_unmatched_items_plan": "메타데이터 미매칭 예정 항목 ({count})",
   "jobs_skipped_items": "건너뛴 항목 ({count})",
+  "jobs_error_items": "오류 항목 ({count})",
   "jobs_empty_dirs_plan": "삭제 예정 빈 폴더 ({count})",
   "jobs_empty_dirs_done": "삭제된 빈 폴더 ({count})",
 

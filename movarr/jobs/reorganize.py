@@ -345,6 +345,7 @@ class ReorganizeMediaJob(BaseJob):
         removed_dirs = 0
         moved_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
+        error_items: list[dict[str, str]] = []
         removed_dirs_list: list[str] = []
 
         async with aiohttp.ClientSession() as session:
@@ -471,6 +472,7 @@ class ReorganizeMediaJob(BaseJob):
                             error_count += 1
                             ctx.inc_metric("errors")
                             ctx.log("ERROR", f"[FAIL]    + sidecar {s_rel}: {sub_exc}")
+                            error_items.append({"path": str(s_rel), "case": "Sidecar Move Error", "reason": str(sub_exc)})
 
                     title_folder_abs = self.cfg.media_dir / (dst_rel if is_dir_item else move_parent_rel)
                     new_dst_abs = self.cfg.media_dir / dst_rel
@@ -546,6 +548,7 @@ class ReorganizeMediaJob(BaseJob):
                     error_count += 1
                     ctx.inc_metric("errors")
                     ctx.log("ERROR", f"[FAIL] {src_rel} ==> {dst_rel}: {exc}")
+                    error_items.append({"path": str(src_rel), "case": "Move Error", "reason": str(exc)})
 
                 ctx.set_progress(idx, total, stage="Processing", detail=str(src_rel))
 
@@ -583,6 +586,7 @@ class ReorganizeMediaJob(BaseJob):
                             error_count += 1
                             ctx.inc_metric("errors")
                             ctx.log("ERROR", f"[RMDIR-FAIL] {rel}: {exc}")
+                            error_items.append({"path": str(rel), "case": "Remove Dir Error", "reason": str(exc)})
 
             if not dry_run and self.settings.integration_enabled("plex"):
                 ctx.set_progress(total, total, stage="Syncing Plex", detail="")
@@ -608,9 +612,11 @@ class ReorganizeMediaJob(BaseJob):
             "dry_run": dry_run,
             "moved_items": moved_items,
             "skipped_items": skipped_items,
+            "error_items": error_items,
             "removed_dirs_list": removed_dirs_list,
             "groups": build_result_groups(
                 make_result_group("planned_changes" if dry_run else "moved_items", moved_items, kind="changes"),
+                make_result_group("error_items", error_items, kind="issues", tone="danger"),
                 make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
                 make_result_group(
                     "empty_dirs_plan" if dry_run else "empty_dirs_done",

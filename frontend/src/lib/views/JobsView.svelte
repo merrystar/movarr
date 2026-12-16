@@ -330,7 +330,7 @@
   interface JobResultGroup {
     label_key: string;
     kind: 'changes' | 'issues' | 'tags';
-    tone?: 'default' | 'warn';
+    tone?: 'default' | 'warn' | 'danger';
     items: unknown[];
   }
 
@@ -362,6 +362,8 @@
         return m.jobs_unmatched_items_plan({ count });
       case 'skipped_items':
         return m.jobs_skipped_items({ count });
+      case 'error_items':
+        return m.jobs_error_items({ count });
       case 'empty_dirs_plan':
         return m.jobs_empty_dirs_plan({ count });
       case 'empty_dirs_done':
@@ -675,11 +677,13 @@
                     <div>
                       <h4
                         class={`text-xs font-semibold ${
-                          grp.tone === 'warn'
-                            ? 'text-warn-ink'
-                            : grp.kind === 'tags'
-                              ? 'text-ink-secondary'
-                              : 'text-ink'
+                          grp.tone === 'danger'
+                            ? 'text-danger-ink'
+                            : grp.tone === 'warn'
+                              ? 'text-warn-ink'
+                              : grp.kind === 'tags'
+                                ? 'text-ink-secondary'
+                                : 'text-ink'
                         }`}
                       >
                         {formatGroupHeading(grp.label_key, grp.items.length)}
@@ -708,7 +712,15 @@
                               <div class="break-all font-mono text-[11px] text-ink">{item.path}</div>
                               <div class="mt-0.5 break-words text-[11px] text-ink-muted">
                                 {#if item.case}
-                                  <span class={`font-semibold ${grp.tone === 'warn' ? 'text-warn-ink' : 'text-accent'}`}>{item.case}</span>
+                                  <span
+                                    class={`font-semibold ${
+                                      grp.tone === 'danger'
+                                        ? 'text-danger-ink'
+                                        : grp.tone === 'warn'
+                                          ? 'text-warn-ink'
+                                          : 'text-accent'
+                                    }`}
+                                  >{item.case}</span>
                                 {/if}
                                 {#if item.reason}{item.case ? ' · ' : ''}{item.reason}{/if}
                               </div>

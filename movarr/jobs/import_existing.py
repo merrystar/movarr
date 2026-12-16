@@ -202,6 +202,7 @@ class ImportExistingMediaJob(BaseJob):
 
         imported_items: list[dict[str, str]] = []
         unmatched_items: list[dict[str, str]] = []
+        error_items: list[dict[str, str]] = []
         error_count = 0
 
         async with aiohttp.ClientSession() as session:
@@ -216,6 +217,7 @@ class ImportExistingMediaJob(BaseJob):
                     error_count += 1
                     ctx.inc_metric("errors")
                     ctx.log("ERROR", f"[FAIL] {src_rel}: {exc}")
+                    error_items.append({"path": str(src_rel), "case": "Classify Error", "reason": str(exc)})
                     ctx.set_progress(idx, total, stage="Importing", detail=str(src_rel))
                     continue
 
@@ -286,6 +288,7 @@ class ImportExistingMediaJob(BaseJob):
                         error_count += 1
                         ctx.inc_metric("errors")
                         ctx.log("ERROR", f"[FAIL] {src_rel}: {exc}")
+                        error_items.append({"path": str(src_rel), "case": "Import Error", "reason": str(exc)})
                         ctx.set_progress(idx, total, stage="Importing", detail=str(src_rel))
                         continue
 
@@ -337,8 +340,10 @@ class ImportExistingMediaJob(BaseJob):
             "moved_items": imported_items,
             "unmatched_items": unmatched_items,
             "skipped_items": skipped_items,
+            "error_items": error_items,
             "groups": build_result_groups(
                 make_result_group("planned_changes" if dry_run else "imported_items", imported_items, kind="changes"),
+                make_result_group("error_items", error_items, kind="issues", tone="danger"),
                 make_result_group(
                     "unmatched_items_plan" if dry_run else "unmatched_items",
                     unmatched_items,

@@ -73,6 +73,7 @@ class SyncArrJob(BaseJob):
         registered_items: list[dict[str, str]] = []
         updated_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
+        error_items: list[dict[str, str]] = []
 
         async with aiohttp.ClientSession() as session:
             arr = ArrClient(self.cfg, session)
@@ -204,10 +205,12 @@ class SyncArrJob(BaseJob):
                                     else:
                                         error_count += 1
                                         ctx.inc_metric("errors")
+                                        error_items.append({"path": expected_svc_path, "case": "Radarr Update Error", "reason": f"{title} (tmdb:{tmdb_id})"})
                                 except Exception as exc:
                                     error_count += 1
                                     ctx.inc_metric("errors")
                                     ctx.log("ERROR", f"[FAIL] Radarr path update {title}: {exc}")
+                                    error_items.append({"path": expected_svc_path, "case": "Radarr Update Error", "reason": f"{title} (tmdb:{tmdb_id}) — {exc}"})
                         else:
                             already_ok_count += 1
                             ctx.inc_metric("already_ok")
@@ -234,11 +237,12 @@ class SyncArrJob(BaseJob):
                                 error_count += 1
                                 ctx.inc_metric("errors")
                                 ctx.log("ERROR", f"[FAIL] Radarr {title} (tmdb:{tmdb_id}): {add_err}")
-                                skipped_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {add_err}"})
+                                error_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {add_err}"})
                         except Exception as exc:
                             error_count += 1
                             ctx.inc_metric("errors")
                             ctx.log("ERROR", f"[FAIL] Radarr {title} (tmdb:{tmdb_id}): {exc}")
+                            error_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {exc}"})
                 elif arr_type == "sonarr":
                     try:
                         tvdb_id = await tmdb.fetch_tvdb_id(tmdb_id)
@@ -269,6 +273,7 @@ class SyncArrJob(BaseJob):
                                     else:
                                         error_count += 1
                                         ctx.inc_metric("errors")
+                                        error_items.append({"path": expected_svc_path, "case": "Sonarr Update Error", "reason": f"{title} (tvdb:{tvdb_id})"})
                             else:
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
@@ -294,11 +299,12 @@ class SyncArrJob(BaseJob):
                                 error_count += 1
                                 ctx.inc_metric("errors")
                                 ctx.log("ERROR", f"[FAIL] Sonarr {title} (tvdb:{tvdb_id}): {add_err}")
-                                skipped_items.append({"path": expected_svc_path, "case": "Sonarr Error", "reason": f"{title} (tvdb:{tvdb_id}) — {add_err}"})
+                                error_items.append({"path": expected_svc_path, "case": "Sonarr Error", "reason": f"{title} (tvdb:{tvdb_id}) — {add_err}"})
                     except Exception as exc:
                         error_count += 1
                         ctx.inc_metric("errors")
                         ctx.log("ERROR", f"[FAIL] Sonarr {title} (tmdb:{tmdb_id}): {exc}")
+                        error_items.append({"path": name, "case": "Sonarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {exc}"})
 
                 ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
 
@@ -322,6 +328,7 @@ class SyncArrJob(BaseJob):
             "moved_items": registered_items,
             "updated_items": updated_items,
             "skipped_items": skipped_items,
+            "error_items": error_items,
             "groups": build_result_groups(
                 make_result_group(
                     "registered_items_plan" if dry_run else "registered_items",
@@ -333,6 +340,7 @@ class SyncArrJob(BaseJob):
                     updated_items,
                     kind="changes",
                 ),
+                make_result_group("error_items", error_items, kind="issues", tone="danger"),
                 make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
             ),
         }

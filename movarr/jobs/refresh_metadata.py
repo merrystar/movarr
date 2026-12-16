@@ -117,6 +117,7 @@ class RefreshMetadataJob(BaseJob):
         errors = 0
         updated_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
+        error_items: list[dict[str, str]] = []
 
         async with aiohttp.ClientSession() as session:
             tmdb = build_metadata_router(self.cfg, self.settings, session)
@@ -282,6 +283,7 @@ class RefreshMetadataJob(BaseJob):
                     errors += 1
                     ctx.inc_metric("errors")
                     ctx.log("ERROR", f"[ERROR] {rel_str}: {exc}")
+                    error_items.append({"path": rel_str, "case": "Refresh Error", "reason": str(exc)})
 
                 ctx.set_progress(idx, total, stage="Refreshing", detail=rel_str)
                 await asyncio.sleep(0)
@@ -300,12 +302,14 @@ class RefreshMetadataJob(BaseJob):
             },
             "moved_items": updated_items[:200],
             "skipped_items": skipped_items[:200],
+            "error_items": error_items[:200],
             "groups": build_result_groups(
                 make_result_group(
                     "planned_changes" if dry_run else "refreshed_items",
                     updated_items[:200],
                     kind="changes",
                 ),
+                make_result_group("error_items", error_items[:200], kind="issues", tone="danger"),
                 make_result_group("skipped_items", skipped_items[:200], kind="issues", tone="warn"),
             ),
         }

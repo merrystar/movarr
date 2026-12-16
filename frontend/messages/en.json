@@ -146,6 +146,7 @@
   "jobs_unmatched_items": "Imported Without Metadata Match ({count})",
   "jobs_unmatched_items_plan": "Planned Without Metadata Match ({count})",
   "jobs_skipped_items": "Skipped Items ({count})",
+  "jobs_error_items": "Errors ({count})",
   "jobs_empty_dirs_plan": "Empty Folders to Remove ({count})",
   "jobs_empty_dirs_done": "Empty Folders Removed ({count})",
 

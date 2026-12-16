@@ -73,6 +73,7 @@ class ProcessExistingInboxJob(BaseJob):
 
         moved_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
+        error_items: list[dict[str, str]] = []
 
         async with aiohttp.ClientSession() as session:
             tmdb = build_metadata_router(self.cfg, self.settings, session)
@@ -130,7 +131,7 @@ class ProcessExistingInboxJob(BaseJob):
                         moved_items.append({"src": p.name, "dst": dst, "reason": res.reason})
                         ctx.inc_metric("moved")
                     else:
-                        skipped_items.append({"path": p.name, "case": "Move Error", "reason": detail})
+                        error_items.append({"path": p.name, "case": "Move Error", "reason": detail})
                         ctx.inc_metric("errors")
                 elif self._prompt_callback:
                     await self._prompt_callback(p.name, res)
@@ -147,8 +148,10 @@ class ProcessExistingInboxJob(BaseJob):
             "skipped": len(skipped_items),
             "moved_items": moved_items,
             "skipped_items": skipped_items,
+            "error_items": error_items,
             "groups": build_result_groups(
                 make_result_group("planned_changes" if dry_run else "moved_items", moved_items, kind="changes"),
+                make_result_group("error_items", error_items, kind="issues", tone="danger"),
                 make_result_group("skipped_items", skipped_items, kind="issues", tone="warn"),
             ),
         }
