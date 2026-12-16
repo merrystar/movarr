@@ -368,9 +368,9 @@
                     {formatBytes(it.downloaded_bytes)} / {formatBytes(it.size_bytes)}
                   </div>
                 </td>
-                <td class="w-40 px-3 py-2.5">
+                <td class="whitespace-nowrap px-3 py-2.5">
                   <div class="flex items-center gap-2">
-                    <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                    <div class="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-surface-muted">
                       <div
                         class={`h-full rounded-full transition-all ${
                           pct >= 100 ? 'bg-success' : 'bg-accent'
@@ -378,7 +378,7 @@
                         style={`width: ${pct}%`}
                       ></div>
                     </div>
-                    <span class="w-12 text-right font-mono text-[11px] text-ink-secondary">{pctLabel}</span>
+                    <span class="w-12 shrink-0 text-right font-mono text-[11px] text-ink-secondary">{pctLabel}</span>
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-ink-secondary">

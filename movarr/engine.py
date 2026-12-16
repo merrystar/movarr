@@ -385,9 +385,7 @@ class MovarrEngine:
                 await asyncio.sleep(10)
 
     def _is_symlink_kept(self, dst_path: Path) -> bool:
-        """Return True when a moved item is expected to remain in INBOX_DIR for symlink seeding."""
-        if self.cfg.move_backend == "symlink":
-            return True
+        """Return True when dst_path itself is or contains symlinks (active symlink seeding)."""
         if dst_path.is_symlink():
             return True
         if dst_path.is_dir():
@@ -443,8 +441,6 @@ class MovarrEngine:
                     pass
                 # Case B: Previously moved item reappeared in INBOX_DIR
                 elif rec_status == "moved":
-                    if self.cfg.move_backend == "symlink":
-                        continue
                     dst_raw = str(rec.get("dst_path") or "").strip()
                     dst_path = Path(dst_raw) if dst_raw else None
                     if dst_path is not None and self._is_symlink_kept(dst_path):

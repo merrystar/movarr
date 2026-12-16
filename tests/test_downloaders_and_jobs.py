@@ -882,11 +882,29 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertIn("Duplicate item detected", prompted_calls[0][1])
             self.assertEqual(state.get(dup_name)["status"], "pending")
 
-            # 3) Symlink mode keeps inbox originals untouched without re-processing
+            # 3) Symlinked destination keeps inbox original untouched without re-processing,
+            #    while a real non-symlink folder left from previous local mode still flags as duplicate
             cfg.move_backend = "symlink"
             sym_name = "Seeding.Movie.2024.1080p.mkv"
-            (cfg.torrent_dir / sym_name).write_bytes(b"seed")
-            state.set(sym_name, status="moved", category="Movies", dst_path=str(cfg.media_dir / "missing"))
+            sym_src = cfg.torrent_dir / sym_name
+            sym_src.write_bytes(b"seed")
+            sym_dst_dir = cfg.media_dir / "Movies" / "United States" / "Seeding Movie (2024)"
+            sym_dst_dir.mkdir(parents=True)
+            (sym_dst_dir / sym_name).symlink_to(sym_src)
+            state.set(sym_name, status="moved", category="Movies", dst_path=str(sym_dst_dir))
+
+            local_prev_name = "LegacyLocal.Movie.2024.1080p.mkv"
+            (cfg.torrent_dir / local_prev_name).write_bytes(b"dup")
+            local_prev_dst = cfg.media_dir / "Movies" / "United States" / "LegacyLocal Movie (2024)"
+            local_prev_dst.mkdir(parents=True)
+            (local_prev_dst / local_prev_name).write_bytes(b"real-file")
+            state.set(local_prev_name, status="moved", category="Movies", dst_path=str(local_prev_dst))
+
+            class _FakeDownloaderSym:
+                async def fetch_states_safe(self):
+                    return {sym_name: "completed", local_prev_name: "completed"}, False
+
+            engine.downloader = _FakeDownloaderSym()  # type: ignore[assignment]
             moved_calls.clear()
             prompted_calls.clear()
             with patch("movarr.engine.classify_item", side_effect=_fake_classify), \
@@ -894,7 +912,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
                  patch.object(engine, "_prompt_manual", side_effect=_fake_prompt):
                 asyncio.run(engine.scan_once())
             self.assertEqual(moved_calls, [])
-            self.assertEqual(prompted_calls, [])
+            self.assertEqual([p[0] for p in prompted_calls], [local_prev_name])
 
 
 if __name__ == "__main__":
