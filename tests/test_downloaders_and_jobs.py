@@ -792,6 +792,110 @@ class TestDownloadersAndJobs(unittest.TestCase):
             reorg_rels = [str(rel) for _, rel in iter_media_reorganize_targets(cfg.media_dir, st)]
             self.assertEqual(reorg_rels, ["United States/Movies/Forrest Gump (1994)"])
 
+    def test_scan_once_redownload_missing_dst_vs_duplicate_vs_symlink(self) -> None:
+        from unittest.mock import patch
+        from movarr.classifiers import Classification
+        from movarr.engine import MovarrEngine
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            cfg = _make_cfg(tmp)
+            cfg.torrent_dir.mkdir(parents=True, exist_ok=True)
+            cfg.media_dir.mkdir(parents=True, exist_ok=True)
+            st = SettingsStore(cfg.settings_file)
+            cfg.move_backend = "local"
+            st.data["general"]["stable_scans_required"] = 1
+            st.save()
+            state = StateStore(d / "movarr.db")
+            state.initialized = True
+
+            # 1) Previously moved item whose dst_path no longer exists -> re-process automatically
+            missing_name = "ReDownloaded.Movie.2024.1080p.mkv"
+            (cfg.torrent_dir / missing_name).write_bytes(b"video")
+            state.set(
+                missing_name,
+                status="moved",
+                category="Movies",
+                suggested="c0000001",
+                locale="US",
+                dst_path=str(cfg.media_dir / "Movies" / "United States" / "ReDownloaded Movie (2024)"),
+            )
+
+            # 2) Previously moved item whose dst_path still exists -> route to pending (no overwrite)
+            dup_name = "Duplicate.Movie.2024.1080p.mkv"
+            (cfg.torrent_dir / dup_name).write_bytes(b"video")
+            existing_dst = cfg.media_dir / "Movies" / "United States" / "Duplicate Movie (2024)"
+            existing_dst.mkdir(parents=True)
+            (existing_dst / dup_name).write_bytes(b"existing")
+            state.set(
+                dup_name,
+                status="moved",
+                category="Movies",
+                suggested="c0000001",
+                locale="US",
+                matched_title="Duplicate Movie",
+                tmdb_id=999,
+                dst_path=str(existing_dst),
+            )
+
+            class _FakeDownloader:
+                async def fetch_states_safe(self):
+                    return {missing_name: "completed", dup_name: "completed"}, False
+
+            engine = MovarrEngine(cfg, st, state)
+            engine.tmdb = object()  # type: ignore[assignment]
+            engine.downloader = _FakeDownloader()  # type: ignore[assignment]
+
+            moved_calls: list[str] = []
+            prompted_calls: list[tuple[str, str]] = []
+
+            async def _fake_classify(path, c, s, tmdb, ai):
+                return Classification(
+                    "auto",
+                    "Case 1",
+                    category="c0000001",
+                    locale="US",
+                    matched_title="ReDownloaded Movie",
+                    year=2024,
+                    media_type="movie",
+                    origin_country=["US"],
+                    tmdb_id=123,
+                    reason="TMDB match",
+                )
+
+            async def _fake_move(name, *args, **kwargs):
+                moved_calls.append(name)
+                return True, "ok"
+
+            async def _fake_prompt(name, res):
+                prompted_calls.append((name, res.reason))
+                state.set(name, status="pending", reason=res.reason)
+
+            with patch("movarr.engine.classify_item", side_effect=_fake_classify), \
+                 patch.object(engine, "execute_move", side_effect=_fake_move), \
+                 patch.object(engine, "_prompt_manual", side_effect=_fake_prompt):
+                asyncio.run(engine.scan_once())
+
+            self.assertEqual(moved_calls, [missing_name])
+            self.assertEqual(len(prompted_calls), 1)
+            self.assertEqual(prompted_calls[0][0], dup_name)
+            self.assertIn("Duplicate item detected", prompted_calls[0][1])
+            self.assertEqual(state.get(dup_name)["status"], "pending")
+
+            # 3) Symlink mode keeps inbox originals untouched without re-processing
+            cfg.move_backend = "symlink"
+            sym_name = "Seeding.Movie.2024.1080p.mkv"
+            (cfg.torrent_dir / sym_name).write_bytes(b"seed")
+            state.set(sym_name, status="moved", category="Movies", dst_path=str(cfg.media_dir / "missing"))
+            moved_calls.clear()
+            prompted_calls.clear()
+            with patch("movarr.engine.classify_item", side_effect=_fake_classify), \
+                 patch.object(engine, "execute_move", side_effect=_fake_move), \
+                 patch.object(engine, "_prompt_manual", side_effect=_fake_prompt):
+                asyncio.run(engine.scan_once())
+            self.assertEqual(moved_calls, [])
+            self.assertEqual(prompted_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

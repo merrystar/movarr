@@ -384,6 +384,19 @@ class MovarrEngine:
                 log.debug("Download watcher cycle error: %s", exc)
                 await asyncio.sleep(10)
 
+    def _is_symlink_kept(self, dst_path: Path) -> bool:
+        """Return True when a moved item is expected to remain in INBOX_DIR for symlink seeding."""
+        if self.cfg.move_backend == "symlink":
+            return True
+        if dst_path.is_symlink():
+            return True
+        if dst_path.is_dir():
+            try:
+                return any(child.is_symlink() for child in dst_path.iterdir())
+            except OSError:
+                return False
+        return False
+
     async def scan_once(self) -> None:
         self.settings.reload_if_changed()
         self.settings.apply_runtime_overrides(self.cfg)
@@ -422,8 +435,31 @@ class MovarrEngine:
 
         for p in entries:
             rec = self.state.get(p.name)
+            duplicate_existing_dst = ""
             if rec:
-                if not (self.cfg.include_existing and rec.get("status") == "existing_skipped"):
+                rec_status = str(rec.get("status") or "")
+                # Case A: --include-existing re-processes initial snapshot items
+                if rec_status == "existing_skipped" and self.cfg.include_existing:
+                    pass
+                # Case B: Previously moved item reappeared in INBOX_DIR
+                elif rec_status == "moved":
+                    if self.cfg.move_backend == "symlink":
+                        continue
+                    dst_raw = str(rec.get("dst_path") or "").strip()
+                    dst_path = Path(dst_raw) if dst_raw else None
+                    if dst_path is not None and self._is_symlink_kept(dst_path):
+                        continue
+                    dst_exists = bool(dst_path is not None and (dst_path.exists() or dst_path.is_symlink()))
+                    if dst_exists:
+                        duplicate_existing_dst = dst_raw
+                    else:
+                        log.info(
+                            "Re-processing re-downloaded item %s (previous dst_path missing: %s)",
+                            p.name,
+                            dst_raw or "<none>",
+                        )
+                # Case C: Pending / ignored / skipped items stay skipped
+                else:
                     continue
 
             dl_state = dl_states.get(p.name, "unknown")
@@ -451,6 +487,32 @@ class MovarrEngine:
                 if not ready:
                     log.debug("Waiting for item stability (%s): %s", stab_reason, p.name)
                     continue
+
+            # Route duplicate re-downloads whose previous destination still exists to Pending instead of overwriting
+            if duplicate_existing_dst and rec:
+                log.info(
+                    "Duplicate item detected in Inbox: %s (already exists at %s) -> routing to Pending",
+                    p.name,
+                    duplicate_existing_dst,
+                )
+                if not self.cfg.dry_run:
+                    self._stability.forget(p.name)
+                    prev_cat = (
+                        self.settings.get_category(str(rec.get("suggested") or ""))
+                        or self.settings.get_category(str(rec.get("category") or ""))
+                    )
+                    dup_result = Classification(
+                        action="ask",
+                        category=prev_cat.id if prev_cat else None,
+                        case_label=prev_cat.name if prev_cat else "Duplicate",
+                        reason=f"Duplicate item detected in Inbox — destination already exists ({duplicate_existing_dst})",
+                        locale=str(rec.get("locale") or ""),
+                        matched_title=str(rec.get("matched_title") or ""),
+                        tmdb_id=rec.get("tmdb_id"),
+                        imdb_id=str(rec.get("imdb_id") or ""),
+                    )
+                    await self._prompt_manual(p.name, dup_result)
+                continue
 
             result = await classify_item(p, self.cfg, self.settings, self.tmdb, self.ai)
             log.info(
