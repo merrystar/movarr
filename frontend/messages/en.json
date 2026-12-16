@@ -349,6 +349,7 @@
   "downloads_state_checking": "Checking",
   "downloads_state_queued": "Queued",
   "downloads_state_error": "Error",
+  "downloads_state_in_queue": "In Queue",
   "downloads_toast_added": "Torrent added!",
   "downloads_toast_added_file": "Added {name}",
   "downloads_toast_add_failed": "Add failed: {detail}",

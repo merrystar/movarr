@@ -543,7 +543,10 @@
 </script>
 
 {#if mode === 'queue'}
-  <DownloadsPanel {ontoast} />
+  <DownloadsPanel
+    {ontoast}
+    pendingNames={items.filter((it) => it.status === 'pending').map((it) => it.name)}
+  />
 {/if}
 
 {#if mode === 'queue' && !existingBannerDismissed && (counts.existing_skipped || 0) > 0}

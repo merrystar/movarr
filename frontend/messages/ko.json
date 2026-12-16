@@ -351,6 +351,7 @@
   "downloads_state_checking": "검사 중",
   "downloads_state_queued": "대기 중",
   "downloads_state_error": "오류",
+  "downloads_state_in_queue": "분류 대기 중",
   "downloads_toast_added": "토렌트를 추가했습니다!",
   "downloads_toast_added_file": "{name} 추가 완료",
   "downloads_toast_add_failed": "추가 실패: {detail}",

@@ -10,9 +10,11 @@
 
   interface Props {
     ontoast: (msg: string) => void;
+    pendingNames?: string[];
   }
 
-  let { ontoast }: Props = $props();
+  let { ontoast, pendingNames = [] }: Props = $props();
+  const pendingSet = $derived(new Set(pendingNames));
 
   let enabled = $state(false);
   let loaded = $state(false);
@@ -388,9 +390,16 @@
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-2.5">
-                  <span class={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}>
-                    {badgeLabel}
-                  </span>
+                  <div class="flex flex-col items-start gap-1">
+                    <span class={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}>
+                      {badgeLabel}
+                    </span>
+                    {#if pendingSet.has(it.name)}
+                      <span class="inline-block rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
+                        {m.downloads_state_in_queue()}
+                      </span>
+                    {/if}
+                  </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-2.5 text-right">
                   <div class="inline-flex items-center gap-1.5">
