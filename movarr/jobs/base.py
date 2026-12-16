@@ -357,6 +357,7 @@ class JobManager:
                     summary = await job.run(ctx, dry_run=effective_dry_run)
                 st.summary = summary if isinstance(summary, dict) else {}
                 st.status = "completed"
+                ctx.set_progress(ctx.progress.total, ctx.progress.total, stage="Done", detail="")
                 ctx.log("INFO", f"Completed {job.name}")
             except asyncio.CancelledError:
                 st.status = "cancelled"
@@ -366,6 +367,7 @@ class JobManager:
             except Exception as exc:
                 st.status = "failed"
                 st.error = str(exc)
+                ctx.set_progress(ctx.progress.current, ctx.progress.total, stage="Failed", detail="")
                 ctx.log("ERROR", f"Failed {job.name}: {exc}")
             finally:
                 st.finished_at = _utc_now_iso()
