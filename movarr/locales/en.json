@@ -11,6 +11,7 @@
   "bot_move_failed": "⚠️ Move failed for `{name}`: `{detail}`",
   "bot_classification_needed": "🤔 **Classification Needed**\n- Item: `{name}`\n- Analysis: {case_label}{locale_note} — {reason}",
   "bot_source_removed": "🗑️ **Source Removed (Auto-Closed)**: `{name}`",
+  "bot_record_removed": "🗑️ **Removed from Queue**: `{name}`",
   "bot_auto_moved_discord": "✅ **Auto-Moved**{note_str}\n- Item: `{name}`\n- Destination: `{rel_dir}`\n- Reason: {reason}",
   "bot_move_failed_engine": "Move failed: `{name}` → `{cat_name}`\nError: `{error}`",
   "bot_moved_detail": "Moved to `{rel_dir}`{note_str}",

@@ -929,6 +929,87 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertEqual(moved_calls, [])
             self.assertEqual([p[0] for p in prompted_calls], [local_prev_name])
 
+    def test_duplicate_pending_preserves_moved_row_and_queue_remove_closes_discord(self):
+        from movarr.core.media_meta import record_folder_source, read_meta
+        from movarr.web.server import remove_item_record
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cfg = _make_cfg(td)
+            cfg.torrent_dir.mkdir(parents=True, exist_ok=True)
+            cfg.media_dir.mkdir(parents=True, exist_ok=True)
+            settings = SettingsStore(cfg.settings_file)
+            state = StateStore(cfg.db_file)
+            state.initialized = True
+
+            # Existing moved folder with .movarr.json
+            item_name = "Duplicate.Show.S01.1080p"
+            moved_dir = cfg.media_dir / "TV Shows" / "United States" / "Duplicate Show"
+            moved_dir.mkdir(parents=True)
+            (moved_dir / "ep01.mkv").write_bytes(b"video")
+            record_folder_source(
+                moved_dir,
+                source_name=item_name,
+                is_file=False,
+                move_backend="local",
+                category_id="tv",
+                media_type="tv",
+                title="Duplicate Show",
+                tmdb_id=555,
+            )
+            moved_id = state.set(
+                item_name,
+                status="moved",
+                category="TV Shows/United States",
+                dst_path=str(moved_dir),
+                matched_title="Duplicate Show",
+                tmdb_id=555,
+            )
+            self.assertEqual(len(moved_id), 32)
+
+            # Re-downloaded duplicate creates a separate pending row with its own 32-char UUID
+            pending_id = state.set(
+                item_name,
+                status="pending",
+                reason="Duplicate item detected in Inbox",
+                message_id=987654321,
+            )
+            self.assertEqual(len(pending_id), 32)
+            self.assertNotEqual(pending_id, moved_id)
+            self.assertEqual(len(state.list_items("moved")), 1)
+            self.assertEqual(len(state.list_items("pending")), 1)
+            self.assertEqual(state.get_by_id(moved_id)["dst_path"], str(moved_dir))
+            self.assertEqual(state.get_by_id(pending_id)["dst_path"], "")
+
+            closed_prompts: list[tuple[int, str]] = []
+
+            class _FakeDiscord:
+                async def edit_prompt(self, message_id, content):
+                    closed_prompts.append((int(message_id), str(content)))
+
+            class _FakeBotHub:
+                discord = _FakeDiscord()
+
+            # 1) Removing pending row closes Discord prompt and preserves moved row + .movarr.json
+            deleted = asyncio.run(remove_item_record(cfg, settings, state, _FakeBotHub(), pending_id))  # type: ignore[arg-type]
+            self.assertTrue(deleted)
+            self.assertIsNone(state.get_by_id(pending_id))
+            self.assertIsNotNone(state.get_by_id(moved_id))
+            meta_after = read_meta(moved_dir)
+            self.assertIsNotNone(meta_after)
+            self.assertTrue(any(s.get("name") == item_name for s in (meta_after or {}).get("sources", [])))
+            self.assertEqual(len(closed_prompts), 1)
+            self.assertEqual(closed_prompts[0][0], 987654321)
+            self.assertIn(item_name, closed_prompts[0][1])
+
+            # 2) Removing the moved row cleans up its .movarr.json entry without touching Discord
+            deleted_moved = asyncio.run(remove_item_record(cfg, settings, state, _FakeBotHub(), moved_id))  # type: ignore[arg-type]
+            self.assertTrue(deleted_moved)
+            self.assertIsNone(state.get_by_id(moved_id))
+            meta_after_moved = read_meta(moved_dir)
+            self.assertFalse(any(s.get("name") == item_name for s in (meta_after_moved or {}).get("sources", [])))
+            self.assertEqual(len(closed_prompts), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

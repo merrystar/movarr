@@ -524,9 +524,11 @@ class ReorganizeMediaJob(BaseJob):
                     # Incrementally update ONLY the moved item's StateStore row so DB stays in sync immediately
                     if self.state is not None:
                         matched_name = str(db_row.get("name") or "") if db_row else None
+                        matched_id = str(db_row.get("id") or "") if db_row else None
                         if matched_name:
                             self.state.set(
                                 matched_name,
+                                item_id=matched_id or None,
                                 status="moved",
                                 category=dst_rel_dir.as_posix(),
                                 locale=target_locale,

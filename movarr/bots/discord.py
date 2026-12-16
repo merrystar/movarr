@@ -278,7 +278,7 @@ class DiscordInteractiveBot(BaseInteractiveBot):
                 ),
                 view=view,
             )
-            self.state.set(name, status="pending", message_id=msg.id)
+            self.state.update_by_id(item_id, message_id=msg.id)
         except Exception as exc:
             log.warning("Discord send_prompt error: %s", exc)
 

@@ -212,7 +212,12 @@ class SyncRepairJob(BaseJob):
             # Backfill missing dst_path on legacy DB rows (e.g. Friends moved before dst_path existed)
             if dst_raw != str(resolved_path):
                 if not dry_run:
-                    self.state.set(name, status="moved", dst_path=str(resolved_path))
+                    self.state.set(
+                        name,
+                        item_id=str(rec.get("id") or "") or None,
+                        status="moved",
+                        dst_path=str(resolved_path),
+                    )
                 synced_records += 1
                 ctx.inc_metric("synced_records")
                 rel_p = resolved_path.relative_to(media_dir).as_posix() if media_dir in resolved_path.parents else str(resolved_path)
@@ -344,7 +349,7 @@ class SyncRepairJob(BaseJob):
                 expected_dst = (folder / src_name) if is_file else folder
                 if expected_dst.exists() or expected_dst.is_symlink():
                     confirmed_present_names.add(src_name)
-                existing_rec = self.state.get(src_name)
+                existing_rec = self.state.get_moved(src_name, dst_path=str(expected_dst)) or self.state.get_moved(src_name)
                 needs_sync = (
                     existing_rec is None
                     or existing_rec.get("status") != "moved"
@@ -360,6 +365,7 @@ class SyncRepairJob(BaseJob):
                     if not dry_run:
                         self.state.set(
                             src_name,
+                            item_id=str(existing_rec["id"]) if existing_rec else None,
                             status="moved",
                             category=rel_parent,
                             locale=resolved_country or None,
@@ -392,7 +398,7 @@ class SyncRepairJob(BaseJob):
                 cur_fp = bucket_dir / fname
                 if cur_fp.exists() or cur_fp.is_symlink():
                     rel_bucket = bucket_dir.relative_to(media_dir).as_posix() if bucket_dir != media_dir else ""
-                    existing_rec = self.state.get(fname)
+                    existing_rec = self.state.get_moved(fname, dst_path=str(cur_fp)) or self.state.get_moved(fname)
                     if full_sync or (
                         existing_rec is None
                         or existing_rec.get("status") != "moved"
@@ -402,6 +408,7 @@ class SyncRepairJob(BaseJob):
                         if not dry_run:
                             self.state.set(
                                 fname,
+                                item_id=str(existing_rec["id"]) if existing_rec else None,
                                 status="moved",
                                 category=rel_bucket,
                                 matched_title=str(entry.get("title") or ""),
@@ -441,8 +448,10 @@ class SyncRepairJob(BaseJob):
                                 tmdb_id=entry.get("tmdb_id"),
                                 imdb_id=str(entry.get("imdb_id") or ""),
                             )
+                            existing_moved = self.state.get_moved(fname, dst_path=str(cur_fp)) or self.state.get_moved(fname)
                             self.state.set(
                                 fname,
+                                item_id=str(existing_moved["id"]) if existing_moved else None,
                                 status="moved",
                                 category=new_rel_bucket,
                                 locale=resolved_entry_country or None,

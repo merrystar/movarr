@@ -23,6 +23,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..core.i18n import t
 from .schemas import (
     AIModelsResponse,
     AIProviderName,
@@ -200,6 +201,27 @@ _PUBLIC_API_PATHS = {
     "/api/redoc",
     "/api/openapi.json",
 }
+
+
+async def remove_item_record(
+    cfg: Config,
+    settings: SettingsStore,
+    state: StateStore,
+    bot_hub: InteractiveBotHub | None,
+    item_id: str,
+) -> bool:
+    """Delete a tracked item row, cleaning .movarr.json only for moved rows and closing pending Discord prompts."""
+    rec = state.get_by_id(item_id)
+    if not rec:
+        return False
+    if rec.get("status") == "moved":
+        cleanup_meta_for_record(cfg.media_dir, rec)
+    elif rec.get("status") == "pending" and rec.get("message_id") and bot_hub:
+        await bot_hub.discord.edit_prompt(
+            rec.get("message_id"),
+            t("bot_record_removed", settings.ui_language, name=str(rec.get("name") or "")),
+        )
+    return state.delete_by_id(item_id)
 
 
 def create_fastapi_app(
@@ -1009,11 +1031,8 @@ def create_fastapi_app(
     @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record", response_model=OkResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
     async def delete_item_record(item_id: str) -> dict[str, Any]:
         iid = item_id.strip()
-        rec = state.get_by_id(iid)
-        if not rec:
+        if not await remove_item_record(cfg, settings, state, bot_hub, iid):
             raise HTTPException(status_code=404, detail="Record not found")
-        cleanup_meta_for_record(cfg.media_dir, rec)
-        state.delete_by_id(iid)
         return {"ok": True, "detail": "Record removed"}
 
     @app.post("/api/items/bulk-action", tags=["Items"], summary="Execute Bulk Item Action", response_model=BulkActionResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
@@ -1039,12 +1058,9 @@ def create_fastapi_app(
                 continue
             seen.add(iid)
 
-            # Case 1: Delete history records from SQLite and clean matching .movarr.json entry (never delete media files)
+            # Case 1: Delete history/queue records from SQLite (clean .movarr.json only for moved items; close pending Discord prompts)
             if act == "delete_records":
-                rec = state.get_by_id(iid)
-                if rec:
-                    cleanup_meta_for_record(cfg.media_dir, rec)
-                deleted = state.delete_by_id(iid)
+                deleted = await remove_item_record(cfg, settings, state, bot_hub, iid)
                 if deleted:
                     succeeded += 1
                     results.append({"id": iid, "ok": True, "detail": "Record removed"})

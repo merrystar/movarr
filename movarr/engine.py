@@ -588,6 +588,7 @@ class MovarrEngine:
         tmdb_id: int | None = None,
         imdb_id: str = "",
         dest_rel_dir: str = "",
+        item_id: str | None = None,
     ) -> tuple[bool, str]:
         assert self.tr is not None and self.arr is not None and self.tmdb is not None
         cat = self.settings.get_category(category_id)
@@ -699,6 +700,7 @@ class MovarrEngine:
             # Persist DB state immediately after move succeeds so external API failures never cause duplicate moves
             self.state.set(
                 name,
+                item_id=item_id,
                 status="moved",
                 category=rel_dir,
                 locale=locale,
@@ -851,7 +853,7 @@ class MovarrEngine:
             return False, "Item is already moved"
 
         if action == "ignore":
-            self.state.set(name, status="ignored")
+            self.state.set(name, item_id=item_id, status="ignored")
             if self.bot_hub:
                 await self.bot_hub.discord.edit_prompt(
                     rec.get("message_id"),
@@ -873,6 +875,7 @@ class MovarrEngine:
                 locale=rec.get("locale"),
                 matched_title=rec.get("matched_title", ""),
                 tmdb_id=rec.get("tmdb_id"),
+                item_id=item_id,
             )
             if ok and self.bot_hub:
                 await self.bot_hub.discord.edit_prompt(
@@ -1176,6 +1179,7 @@ class MovarrEngine:
 
             self.state.set(
                 name,
+                item_id=str(rec.get("id") or "") or None,
                 status="moved",
                 category=new_rel_dir,
                 dst_path=str(new_dst_path),
@@ -1330,6 +1334,7 @@ class MovarrEngine:
                 # Return DB record to pending manual classification (60s scan skips tracked pending rows)
                 self.state.set(
                     name,
+                    item_id=str(rec.get("id") or "") or None,
                     status="pending",
                     category="",
                     suggested=old_cat.name if old_cat else str(rec.get("suggested") or ""),
@@ -1436,8 +1441,10 @@ class MovarrEngine:
                             imdb_id=res.imdb_id,
                         )
 
+                rec_id = str(rec.get("id") or "") or None
                 self.state.set(
                     name,
+                    item_id=rec_id,
                     status="moved",
                     locale=res.locale or (res.origin_country[0] if res.origin_country else None),
                     matched_title=res.matched_title,
@@ -1445,11 +1452,12 @@ class MovarrEngine:
                     imdb_id=res.imdb_id,
                     reason=res.reason,
                 )
-                updated_rec = self.state.get(name) or rec
+                updated_rec = (self.state.get_by_id(rec_id) if rec_id else None) or rec
                 ok, detail = await self.relocate_moved_item(updated_rec, res.category)
                 return ok, f"Reclassified ({res.reason}) — {detail}"
 
             # Case 2: Queue / non-moved item in INBOX_DIR -> run full classify flow (auto-move on match, else refresh pending)
+            rec_id = str(rec.get("id") or "") or None
             inbox_path = self.cfg.torrent_dir / name
             if not inbox_path.exists():
                 return False, f"Source item no longer exists in {self.cfg.torrent_dir}"
@@ -1473,6 +1481,7 @@ class MovarrEngine:
                     tmdb_id=res.tmdb_id,
                     imdb_id=res.imdb_id,
                     dest_rel_dir=res.dest_rel_dir,
+                    item_id=rec_id,
                 )
                 if ok:
                     if self.bot_hub and rec.get("message_id"):
@@ -1483,6 +1492,7 @@ class MovarrEngine:
                     return True, f"Reclassified & moved ({res.reason}) — {detail}"
                 self.state.set(
                     name,
+                    item_id=rec_id,
                     status="pending",
                     suggested=res.category,
                     locale=res.locale or (res.origin_country[0] if res.origin_country else None),
@@ -1495,6 +1505,7 @@ class MovarrEngine:
 
             self.state.set(
                 name,
+                item_id=rec_id,
                 status="pending",
                 suggested=res.category or "",
                 locale=res.locale or (res.origin_country[0] if res.origin_country else None),

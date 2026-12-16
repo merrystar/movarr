@@ -11,6 +11,7 @@
   "bot_move_failed": "⚠️ `{name}` 이동 실패: `{detail}`",
   "bot_classification_needed": "🤔 **분류 확인이 필요합니다**\n- 항목: `{name}`\n- 판단: {case_label}{locale_note} — {reason}",
   "bot_source_removed": "🗑️ **원본 파일 사라짐 (자동 종료)**: `{name}`",
+  "bot_record_removed": "🗑️ **대기열에서 제거됨**: `{name}`",
   "bot_auto_moved_discord": "✅ **자동 이동 완료**{note_str}\n- 항목: `{name}`\n- 위치: `{rel_dir}`\n- 사유: {reason}",
   "bot_move_failed_engine": "이동 실패: `{name}` → `{cat_name}`\n오류: `{error}`",
   "bot_moved_detail": "`{rel_dir}` 이동 완료{note_str}",

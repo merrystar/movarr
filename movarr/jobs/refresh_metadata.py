@@ -265,6 +265,7 @@ class RefreshMetadataJob(BaseJob):
 
                         self.state.set(
                             name,
+                            item_id=str(rec.get("id") or "") or None,
                             status="moved",
                             locale=target_locale,
                             matched_title=res.matched_title,

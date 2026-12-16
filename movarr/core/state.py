@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +42,7 @@ class StateStore:
                 """
                 CREATE TABLE IF NOT EXISTS items (
                     id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
                     status TEXT NOT NULL,
                     category TEXT DEFAULT '',
                     suggested TEXT DEFAULT '',
@@ -59,6 +59,7 @@ class StateStore:
                 )
                 """
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_name ON items(name)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_status ON items(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_updated ON items(updated_at DESC)")
             # Auto-migrate existing movarr.db files missing newer columns
@@ -132,8 +133,8 @@ class StateStore:
         return {"initialized": self.initialized, "items": items}
 
     @staticmethod
-    def item_id(name: str) -> str:
-        return hashlib.sha1(name.encode("utf-8")).hexdigest()[:16]
+    def new_id() -> str:
+        return uuid.uuid4().hex
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -143,8 +144,41 @@ class StateStore:
         return d
 
     def get(self, name: str) -> dict[str, Any] | None:
+        """Return the latest active (non-moved) row for name, or the latest moved row if none."""
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM items WHERE id = ?", (self.item_id(name),)).fetchone()
+            row = conn.execute(
+                """
+                SELECT * FROM items
+                WHERE name = ?
+                ORDER BY CASE WHEN status != 'moved' THEN 0 ELSE 1 END, updated_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (name,),
+            ).fetchone()
+            return self._row_to_dict(row)
+
+    def get_active(self, name: str) -> dict[str, Any] | None:
+        """Return the latest non-moved (Inbox/Queue) row for name, if any."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM items WHERE name = ? AND status != 'moved' ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+                (name,),
+            ).fetchone()
+            return self._row_to_dict(row)
+
+    def get_moved(self, name: str, dst_path: str | None = None) -> dict[str, Any] | None:
+        """Return a moved history row for name (optionally matching exact dst_path)."""
+        with self._connect() as conn:
+            if dst_path:
+                row = conn.execute(
+                    "SELECT * FROM items WHERE name = ? AND status = 'moved' AND dst_path = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+                    (name, dst_path),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM items WHERE name = ? AND status = 'moved' ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+                    (name,),
+                ).fetchone()
             return self._row_to_dict(row)
 
     def get_by_id(self, iid: str) -> dict[str, Any] | None:
@@ -158,10 +192,29 @@ class StateStore:
             cur = conn.execute("DELETE FROM items WHERE id = ?", (iid,))
             return cur.rowcount > 0
 
-    def set(self, name: str, **fields: Any) -> str:
-        iid = self.item_id(name)
+    def update_by_id(self, iid: str, **fields: Any) -> bool:
+        """Update specific fields on an existing item row identified by id."""
+        existing = self.get_by_id(iid)
+        if not existing:
+            return False
+        self.set(str(existing["name"]), item_id=iid, **fields)
+        return True
+
+    def set(self, name: str, *, item_id: str | None = None, **fields: Any) -> str:
         now = int(time.time())
-        existing = self.get_by_id(iid) or {}
+        existing: dict[str, Any] | None = None
+        if item_id:
+            existing = self.get_by_id(item_id)
+            iid = item_id
+        else:
+            target_status = fields.get("status")
+            if target_status == "moved":
+                dst_raw = str(fields.get("dst_path") or "").strip()
+                existing = self.get_moved(name, dst_path=dst_raw or None)
+            else:
+                existing = self.get_active(name)
+            iid = str(existing["id"]) if existing else self.new_id()
+        existing = existing or {}
         merged = {
             "id": iid,
             "name": name,
