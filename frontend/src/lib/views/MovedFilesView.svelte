@@ -131,7 +131,7 @@
     ) {
       return {
         label: m.queue_warn_adult(),
-        cls: 'border-danger-ink/20 bg-danger-soft text-danger-ink',
+        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
       };
     }
     return null;
