@@ -86,6 +86,29 @@ Inbox 스캔, 미디어 재정리, Plex 동기화, `.plexmatch`, Radarr/Sonarr �
 | **`ssh_linux`** | NAS에 SSH로 접속해 원격 볼륨 내 즉시 `mv` 실행 (네트워크 복사 트래픽 0) | Linux NAS + 별도 Linux 미디어 서버 |
 | **`ssh_windows`** | SSH + PowerShell `Move-Item` 즉시 이동 + NTFS 상속 권한(ACL) 자동 복구 (50GB 리먹스도 즉시 이동) | Windows SMB/NFS NAS + Linux LXC / Docker 미디어 서버 |
 
+## Plex 매칭 힌트 (`.plexmatch`)
+
+Movarr는 Plex [`.plexmatch`](https://support.plex.tv/articles/plexmatch/) 힌트 파일을 자동 생성하여, `symlink` 시딩이나 다중 시즌·OVA 합본 애니메이션처럼 **원본 파일명과 폴더 구조를 전혀 건드리지 않고도** Plex가 작품과 스페셜 회차를 정확히 인식하도록 돕습니다.
+
+- **파일명 변경 없는 정확한 작품 매칭**: 항목 이동 시 및 **작업 → `.plexmatch` 파일 동기화**로 각 미디어·시리즈 폴더에 `title`, `tmdbid`, `imdbid`를 자동 기록합니다.
+- **파일별 에피소드 매핑 (`S01E01`, `S01E01-E02`, `S00E01` / `SP01`)**: 정규 회차는 자동 감지하고, OVA·단편·스페셜처럼 순서가 애매한 파일은 임의로 추측하지 않아 오매핑을 방지합니다.
+- **WebUI 편집 모달 (**기록 → `.plexmatch`**)**: 작품별로 파일별 에피소드 매핑을 켜고 끌 수 있으며, 하위 폴더별 순번 일괄 채우기(예: 단편 `S00E01`–`S00E12`, OVA `S00E13`–`S00E14`), 중복 슬롯 경고(`SP01` = `S00E01`), 실시간 미리보기, 저장 시 Plex 부분 새로고침까지 한 번에 지원합니다.
+- **사용자 커스텀 규칙 보존**: Movarr 관리 블록을 항상 위쪽에 두고 사용자가 그 아래에 직접 작성한 규칙을 보존하므로, Plex의 뒤쪽 우선(last-one-wins) 규칙에 따라 사용자 지정 항목이 항상 우선하며 재동기화 후에도 유지됩니다.
+
+```text
+title: 건어물 여동생! 우마루짱
+tmdbid: 67126
+
+# --- movarr:episodes:start ---
+# Managed by Movarr — do not edit inside this block.
+# Edit episode mappings in Movarr WebUI (History -> .plexmatch).
+ep: S01E01: Season 1/[Group] Himouto! Umaru-chan - S01E01.mkv
+ep: S00E01: Specials/[Group] Himouto! Umaru-chan S - 01.mkv
+ep: S00E13: OVA/[Group] Himouto! Umaru-chan - OVA01.mkv
+# --- movarr:episodes:end ---
+# Add custom rules below this line to override Movarr entries.
+```
+
 ## 실전 활용법
 
 <details>

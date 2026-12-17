@@ -86,6 +86,29 @@ Different self-hosted storage topologies need different move mechanics. Movarr a
 | **`ssh_linux`** | Executes remote `mv` over SSH directly on the NAS (zero network copy overhead) | Linux NAS + separate Linux media server |
 | **`ssh_windows`** | Runs remote PowerShell `Move-Item` + NTFS inherited ACL repair over SSH (instant moves even for 50 GB remuxes) | Windows SMB/NFS NAS + Linux LXC / Docker media server |
 
+## Plex Match Hinting (`.plexmatch`)
+
+Movarr generates Plex [`.plexmatch`](https://support.plex.tv/articles/plexmatch/) hint files so you can keep original release names and subfolder structures intact (including for `symlink` seeding or multi-season anime packs) without Plex misidentifying titles or dropping specials.
+
+- **Metadata Headers Without Renaming**: Automatically writes `title`, `tmdbid`, and `imdbid` into each media or series folder on move and via **Jobs → Sync .plexmatch Files**.
+- **Per-File Episode Mapping (`S01E01`, `S01E01-E02`, `S00E01` / `SP01`)**: Automatically maps unambiguous regular episodes while leaving OVAs, shorts, and specials unguessed so nothing is silently mis-assigned.
+- **Interactive WebUI Editor (**History → `.plexmatch`**)**: Toggle per-file episode mappings on/off per show, auto-fill sequences per subfolder (e.g. `S00E01`–`S00E12` for shorts and `S00E13`–`S00E14` for OVAs), get instant duplicate-slot warnings (`SP01` = `S00E01`), preview the exact file output live, and trigger a targeted Plex library refresh on save.
+- **Safe Custom Rule Preservation**: Movarr writes its managed block *before* any custom lines you add manually, so your overrides below the block always take precedence in Plex (last-one-wins) and survive future syncs.
+
+```text
+title: Himouto! Umaru-chan
+tmdbid: 67126
+
+# --- movarr:episodes:start ---
+# Managed by Movarr — do not edit inside this block.
+# Edit episode mappings in Movarr WebUI (History -> .plexmatch).
+ep: S01E01: Season 1/[Group] Himouto! Umaru-chan - S01E01.mkv
+ep: S00E01: Specials/[Group] Himouto! Umaru-chan S - 01.mkv
+ep: S00E13: OVA/[Group] Himouto! Umaru-chan - OVA01.mkv
+# --- movarr:episodes:end ---
+# Add custom rules below this line to override Movarr entries.
+```
+
 ## Real-World Use Cases
 
 <details>
