@@ -636,22 +636,22 @@
   }
 
   const categoryPresetOptions: SelectOption[] = [
-    { value: 'movie', label: 'Movies' },
-    { value: 'tv_live', label: 'TV Shows' },
-    { value: 'tv_anime', label: 'Animations' },
-    { value: 'anime_movie', label: 'Anime Movies' },
-    { value: 'kdrama', label: 'K-Drama' },
-    { value: 'variety', label: 'Variety / Reality' },
-    { value: 'documentary', label: 'Documentary' },
-    { value: 'scifi_fantasy', label: 'Sci-Fi & Fantasy' },
-    { value: 'horror_thriller', label: 'Horror / Thriller' },
-    { value: 'comedy', label: 'Stand-up / Comedy' },
-    { value: 'kids', label: 'Kids / Family' },
-    { value: 'music', label: 'Music / Concert' },
-    { value: 'news', label: 'News / Current Affairs' },
-    { value: 'adult', label: 'Adult' },
-    { value: 'others', label: 'Others' },
-    { value: 'custom', label: 'Custom (Blank)' },
+    { value: 'movie', label: '🎬 Movies' },
+    { value: 'tv_live', label: '📺 TV Shows' },
+    { value: 'tv_anime', label: '✨ Animations' },
+    { value: 'anime_movie', label: '🎞️ Anime Movies' },
+    { value: 'kdrama', label: '🇰🇷 K-Drama' },
+    { value: 'variety', label: '🎤 Variety / Reality' },
+    { value: 'documentary', label: '🌍 Documentary' },
+    { value: 'scifi_fantasy', label: '🚀 Sci-Fi & Fantasy' },
+    { value: 'horror_thriller', label: '👻 Horror / Thriller' },
+    { value: 'comedy', label: '😂 Stand-up / Comedy' },
+    { value: 'kids', label: '🧸 Kids / Family' },
+    { value: 'music', label: '🎵 Music / Concert' },
+    { value: 'news', label: '📰 News / Current Affairs' },
+    { value: 'adult', label: '🔞 Adult' },
+    { value: 'others', label: '📦 Others' },
+    { value: 'custom', label: '📁 Custom (Blank)' },
   ];
 
   const countryExamples = $derived.by(() => {
