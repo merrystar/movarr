@@ -279,7 +279,7 @@ def create_fastapi_app(
 
     app = FastAPI(
         title="Movarr API",
-        version="1.0.1",
+        version="1.0.2",
         description="Automated media torrent classifier, mover, and integration manager.",
         docs_url="/api/docs",
         redoc_url="/api/redoc",
@@ -514,7 +514,7 @@ def create_fastapi_app(
         headers = {
             "Accept": "application/json",
             "X-Plex-Product": "Movarr",
-            "X-Plex-Version": "1.0.1",
+            "X-Plex-Version": "1.0.2",
             "X-Plex-Client-Identifier": client_id,
         }
         try:
