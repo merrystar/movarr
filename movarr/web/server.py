@@ -97,6 +97,7 @@ from ..core.media_meta import (
 from ..core.plexmatch import (
     build_episode_mapping_entries,
     build_plexmatch_content,
+    extract_custom_plexmatch_lines,
     normalize_episode_hint,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
@@ -1111,6 +1112,10 @@ def create_fastapi_app(
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
             entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
+                include_episodes = bool(meta_dict["plexmatch_include_episodes"])
+            else:
+                include_episodes = str(meta_dict.get("media_type") or "").lower() == "tv"
             pm_path = target_dir / ".plexmatch"
             existing_text = ""
             if pm_path.is_file():
@@ -1118,11 +1123,12 @@ def create_fastapi_app(
                     existing_text = pm_path.read_text(encoding="utf-8")
                 except OSError:
                     existing_text = ""
+            custom_lines = extract_custom_plexmatch_lines(existing_text)
             preview = build_plexmatch_content(
                 title=title,
                 tmdb_id=int(tmdb_id) if tmdb_id else None,
                 imdb_id=imdb_id,
-                episode_entries=entries,
+                episode_entries=entries if include_episodes else [],
                 existing_content=existing_text,
             )
             try:
@@ -1138,6 +1144,8 @@ def create_fastapi_app(
                 "title": title,
                 "tmdb_id": int(tmdb_id) if tmdb_id else None,
                 "imdb_id": imdb_id,
+                "include_episodes": include_episodes,
+                "custom_lines": custom_lines,
                 "entries": entries,
                 "preview": preview,
             }
@@ -1159,6 +1167,7 @@ def create_fastapi_app(
         if not isinstance(raw_episodes, dict):
             raise HTTPException(status_code=400, detail="episodes object is required")
         write_file = bool(body.get("write_file", True))
+        include_episodes = bool(body.get("include_episodes", True))
 
         # Validate every non-empty episode code before touching disk
         validated: dict[str, str] = {}
@@ -1185,7 +1194,7 @@ def create_fastapi_app(
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
 
-            set_plexmatch_episodes(target_dir, validated)
+            set_plexmatch_episodes(target_dir, validated, include_episodes=include_episodes)
             wrote = False
             if write_file and title and (tmdb_id or imdb_id):
                 wrote = write_plexmatch_if_needed(
@@ -1194,22 +1203,25 @@ def create_fastapi_app(
                     int(tmdb_id) if tmdb_id else None,
                     imdb_id=imdb_id,
                     overwrite=True,
-                    include_episodes=True,
+                    include_episodes=include_episodes,
                     video_exts=settings.video_extensions,
                 )
             entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
             pm_path = target_dir / ".plexmatch"
             existing_text = pm_path.read_text(encoding="utf-8") if pm_path.is_file() else ""
+            custom_lines = extract_custom_plexmatch_lines(existing_text)
             preview = build_plexmatch_content(
                 title=title,
                 tmdb_id=int(tmdb_id) if tmdb_id else None,
                 imdb_id=imdb_id,
-                episode_entries=entries,
+                episode_entries=entries if include_episodes else [],
                 existing_content=existing_text,
             )
             return {
                 "ok": True,
                 "wrote": wrote,
+                "include_episodes": include_episodes,
+                "custom_lines": custom_lines,
                 "entries": entries,
                 "preview": preview,
             }

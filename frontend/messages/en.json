@@ -722,6 +722,8 @@
   "plexmatch_load_failed": "Failed to load .plexmatch info: {detail}",
   "plexmatch_invalid_start": "Enter a valid start code such as SP01 or S01E01.",
   "plexmatch_code_hint": "Supported codes: Regular S01E01 · Multi-episode S01E01-E02 · Specials/OVA SP01 or S00E01 · Blank = omit from .plexmatch (case-insensitive, auto-normalized).",
+  "plexmatch_include_episodes_title": "Include per-file episode mappings in .plexmatch",
+  "plexmatch_include_episodes_desc": "When disabled, Movarr only writes title/ID headers and preserves any custom rules you added below.",
 
   "jobs_status_idle": "Idle",
   "jobs_status_running": "Running",

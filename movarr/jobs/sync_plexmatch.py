@@ -128,7 +128,10 @@ class SyncPlexmatchJob(BaseJob):
             matched_title = c_title
             tmdb_id = int(c_tmdb) if c_tmdb else None
             imdb_id = c_imdb
-            is_tv_folder = str(meta.get("media_type") or "").lower() == "tv"
+            if isinstance(meta.get("plexmatch_include_episodes"), bool):
+                include_eps = bool(meta["plexmatch_include_episodes"])
+            else:
+                include_eps = str(meta.get("media_type") or "").lower() == "tv"
 
             wrote = write_plexmatch_if_needed(
                 full_dir,
@@ -137,7 +140,7 @@ class SyncPlexmatchJob(BaseJob):
                 dry_run=dry_run,
                 imdb_id=imdb_id,
                 overwrite=overwrite,
-                include_episodes=is_tv_folder,
+                include_episodes=include_eps,
                 video_exts=self.settings.video_extensions,
             )
             if wrote:

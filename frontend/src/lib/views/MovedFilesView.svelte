@@ -171,6 +171,8 @@
     title: string;
     tmdb_id: number | null;
     imdb_id: string;
+    include_episodes: boolean;
+    custom_lines: string[];
     entries: PlexmatchEntry[];
     preview: string;
   }
@@ -178,11 +180,42 @@
   let plexmatchModalItem = $state<TrackedItem | null>(null);
   let plexmatchData = $state<PlexmatchModalData | null>(null);
   let plexmatchDraft = $state<Record<string, string>>({});
+  let plexmatchIncludeEpisodes = $state(true);
   let plexmatchLoading = $state(false);
   let plexmatchSaving = $state(false);
   let plexmatchBatchFolder = $state('__all__');
   let plexmatchBatchStart = $state('SP01');
-  let plexmatchShowPreview = $state(false);
+  let plexmatchShowPreview = $state(true);
+
+  const livePlexmatchPreview = $derived.by(() => {
+    if (!plexmatchData) return '';
+    const lines: string[] = [`title: ${plexmatchData.title}`];
+    if (plexmatchData.tmdb_id) lines.push(`tmdbid: ${plexmatchData.tmdb_id}`);
+    if (plexmatchData.imdb_id) lines.push(`imdbid: ${plexmatchData.imdb_id}`);
+
+    if (plexmatchIncludeEpisodes) {
+      const epLines: string[] = [];
+      for (const e of plexmatchData.entries) {
+        const val = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
+        if (val) epLines.push(`ep: ${val}: ${e.rel_path}`);
+      }
+      if (epLines.length > 0) {
+        lines.push('');
+        lines.push('# --- movarr:episodes:start ---');
+        lines.push('# Managed by Movarr — do not edit inside this block.');
+        lines.push('# Add custom rules BELOW this block to override Movarr entries.');
+        lines.push(...epLines);
+        lines.push('# --- movarr:episodes:end ---');
+      }
+    }
+
+    const custom = plexmatchData.custom_lines ?? [];
+    if (custom.length > 0) {
+      lines.push('');
+      lines.push(...custom);
+    }
+    return lines.join('\n') + '\n';
+  });
 
   const plexmatchDirGroups = $derived.by(() => {
     const groups = new Set<string>();
@@ -209,6 +242,7 @@
         return;
       }
       plexmatchData = data as PlexmatchModalData;
+      plexmatchIncludeEpisodes = Boolean(plexmatchData.include_episodes ?? true);
       const draft: Record<string, string> = {};
       for (const e of plexmatchData.entries) {
         draft[e.rel_path] = e.effective_hint;
@@ -268,7 +302,11 @@
       const res = await fetch(`/api/items/${encodeURIComponent(plexmatchModalItem.id)}/plexmatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ episodes: overrides, write_file: true }),
+        body: JSON.stringify({
+          episodes: overrides,
+          include_episodes: plexmatchIncludeEpisodes,
+          write_file: true,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -278,9 +316,12 @@
       plexmatchData = {
         ...plexmatchData,
         plexmatch_exists: true,
+        include_episodes: Boolean(data.include_episodes ?? plexmatchIncludeEpisodes),
+        custom_lines: data.custom_lines ?? plexmatchData.custom_lines,
         entries: data.entries ?? plexmatchData.entries,
         preview: data.preview ?? plexmatchData.preview,
       };
+      plexmatchIncludeEpisodes = plexmatchData.include_episodes;
       const refreshed: Record<string, string> = {};
       for (const e of plexmatchData.entries) {
         refreshed[e.rel_path] = e.effective_hint;
@@ -1322,6 +1363,19 @@
         </Button>
       </div>
 
+      <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
+        <input
+          type="checkbox"
+          bind:checked={plexmatchIncludeEpisodes}
+          class="mt-0.5 cursor-pointer accent-accent"
+        />
+        <div>
+          <span class="block font-semibold text-ink">{m.plexmatch_include_episodes_title()}</span>
+          <span class="block text-[11px] text-ink-muted">{m.plexmatch_include_episodes_desc()}</span>
+        </div>
+      </label>
+
+      {#if plexmatchIncludeEpisodes}
       {#if plexmatchData.entries.length === 0}
         <p class="py-4 text-center text-xs text-ink-muted">{m.plexmatch_empty()}</p>
       {:else}
@@ -1395,6 +1449,7 @@
           </table>
         </div>
       {/if}
+      {/if}
 
       <div class="rounded-lg border border-line-subtle bg-surface-subtle">
         <button
@@ -1406,7 +1461,7 @@
           <span>{plexmatchShowPreview ? '▲' : '▼'}</span>
         </button>
         {#if plexmatchShowPreview}
-          <pre class="max-h-48 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{plexmatchData.preview}</pre>
+          <pre class="max-h-48 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{livePlexmatchPreview}</pre>
         {/if}
       </div>
     </div>

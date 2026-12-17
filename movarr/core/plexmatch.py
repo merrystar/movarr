@@ -18,6 +18,8 @@ DEFAULT_VIDEO_EXTENSIONS = frozenset(
 
 MANAGED_EPISODES_START = "# --- movarr:episodes:start ---"
 MANAGED_EPISODES_END = "# --- movarr:episodes:end ---"
+MANAGED_EPISODES_NOTE_1 = "# Managed by Movarr — do not edit inside this block."
+MANAGED_EPISODES_NOTE_2 = "# Add custom rules BELOW this block to override Movarr entries."
 
 # Explicit SxxEyy (optionally multi-episode S01E01-E02)
 _RE_SXXEXX = re.compile(
@@ -226,6 +228,30 @@ def build_episode_mapping_entries(
     return entries
 
 
+def extract_custom_plexmatch_lines(existing_content: str) -> list[str]:
+    """Extract user-authored custom lines outside Movarr's header and managed episode block."""
+    custom_lines: list[str] = []
+    if not existing_content:
+        return custom_lines
+    in_managed_block = False
+    for raw_line in existing_content.splitlines():
+        stripped = raw_line.strip()
+        if stripped == MANAGED_EPISODES_START:
+            in_managed_block = True
+            continue
+        if stripped == MANAGED_EPISODES_END:
+            in_managed_block = False
+            continue
+        if in_managed_block:
+            continue
+        lower = stripped.lower()
+        if lower.startswith(("title:", "tmdbid:", "imdbid:")):
+            continue
+        if stripped:
+            custom_lines.append(raw_line.rstrip())
+    return custom_lines
+
+
 def build_plexmatch_content(
     *,
     title: str,
@@ -234,7 +260,7 @@ def build_plexmatch_content(
     episode_entries: list[dict[str, str]] | None = None,
     existing_content: str = "",
 ) -> str:
-    """Render .plexmatch content while preserving any user-authored custom lines outside Movarr's managed block."""
+    """Render .plexmatch content placing Movarr's managed block BEFORE custom lines (Plex uses last-one-wins)."""
     clean_imdb = str(imdb_id or "").strip()
     header_lines = [f"title: {title}"]
     if tmdb_id:
@@ -242,25 +268,7 @@ def build_plexmatch_content(
     if clean_imdb:
         header_lines.append(f"imdbid: {clean_imdb}")
 
-    # Preserve custom lines from existing .plexmatch (excluding header keys and Movarr's managed episode block)
-    custom_lines: list[str] = []
-    if existing_content:
-        in_managed_block = False
-        for raw_line in existing_content.splitlines():
-            stripped = raw_line.strip()
-            if stripped == MANAGED_EPISODES_START:
-                in_managed_block = True
-                continue
-            if stripped == MANAGED_EPISODES_END:
-                in_managed_block = False
-                continue
-            if in_managed_block:
-                continue
-            lower = stripped.lower()
-            if lower.startswith(("title:", "tmdbid:", "imdbid:")):
-                continue
-            if stripped:
-                custom_lines.append(raw_line.rstrip())
+    custom_lines = extract_custom_plexmatch_lines(existing_content)
 
     mapped_ep_lines: list[str] = []
     for entry in episode_entries or []:
@@ -270,13 +278,15 @@ def build_plexmatch_content(
             mapped_ep_lines.append(f"ep: {eff}: {rel}")
 
     out_lines: list[str] = list(header_lines)
-    if custom_lines:
-        out_lines.append("")
-        out_lines.extend(custom_lines)
     if mapped_ep_lines:
         out_lines.append("")
         out_lines.append(MANAGED_EPISODES_START)
+        out_lines.append(MANAGED_EPISODES_NOTE_1)
+        out_lines.append(MANAGED_EPISODES_NOTE_2)
         out_lines.extend(mapped_ep_lines)
         out_lines.append(MANAGED_EPISODES_END)
+    if custom_lines:
+        out_lines.append("")
+        out_lines.extend(custom_lines)
 
     return "\n".join(out_lines) + "\n"

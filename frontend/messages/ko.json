@@ -724,6 +724,8 @@
   "plexmatch_load_failed": ".plexmatch 정보 불러오기 실패: {detail}",
   "plexmatch_invalid_start": "SP01 또는 S01E01 형식의 시작 코드를 입력해 주세요.",
   "plexmatch_code_hint": "지원 형식: 정규 회차 S01E01 · 합본 S01E01-E02 · 스페셜/OVA SP01 또는 S00E01 · 빈 칸 = 매핑 제외 (대소문자 무관, 자동 정규화).",
+  "plexmatch_include_episodes_title": ".plexmatch에 파일별 에피소드 매핑 포함",
+  "plexmatch_include_episodes_desc": "끄면 Movarr는 제목·ID 헤더만 작성하며, 사용자가 직접 아래에 적은 커스텀 규칙은 그대로 보존합니다.",
 
   "jobs_status_idle": "대기",
   "jobs_status_running": "실행 중",

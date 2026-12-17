@@ -1492,9 +1492,27 @@ class TestMoverAndReorganize(unittest.TestCase):
             self.assertIn("tvdbid: 295648", pm_text)
             self.assertIn(MANAGED_EPISODES_START, pm_text)
             self.assertIn(MANAGED_EPISODES_END, pm_text)
+            self.assertIn("do not edit inside this block", pm_text)
+            self.assertIn("BELOW this block", pm_text)
+            # Movarr managed block must appear BEFORE user custom rules (Plex uses last-one-wins)
+            self.assertLess(pm_text.index(MANAGED_EPISODES_END), pm_text.index("tvdbid: 295648"))
             self.assertIn("ep: S01E01: [ReinForce] Himouto! Umaru-chan - 01.mkv", pm_text)
             self.assertIn("ep: SP01: S/Himouto! Umaru-chan S - 01.mkv", pm_text)
             self.assertIn("ep: SP14: OVA/Himouto! Umaru-chan - OVA 02.mkv", pm_text)
+
+            # Disabling episode mappings strips Movarr's managed block while preserving custom lines
+            wrote_off = write_plexmatch_if_needed(
+                show_dir,
+                "Himouto! Umaru-chan",
+                63225,
+                overwrite=True,
+                include_episodes=False,
+            )
+            self.assertTrue(wrote_off)
+            pm_off = (show_dir / ".plexmatch").read_text(encoding="utf-8")
+            self.assertNotIn(MANAGED_EPISODES_START, pm_off)
+            self.assertNotIn("ep: SP01:", pm_off)
+            self.assertIn("tvdbid: 295648", pm_off)
 
 
 if __name__ == "__main__":
