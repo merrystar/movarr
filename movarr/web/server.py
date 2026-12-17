@@ -89,6 +89,7 @@ from ..core.media_meta import (
     is_meta_incomplete,
     is_meta_unmatched,
     probe_media_path,
+    read_item_meta,
     read_meta,
     resolve_moved_item_category,
 )
@@ -438,7 +439,8 @@ def create_fastapi_app(
                 continue
             if (
                 old_c.folder != new_c.folder
-                or old_c.rename_title_folder != new_c.rename_title_folder
+                or old_c.wrap_single_files != new_c.wrap_single_files
+                or old_c.folder_mode != new_c.folder_mode
                 or old_c.title_folder_template != new_c.title_folder_template
             ):
                 changed_cats.append((old_c, new_c))
@@ -993,8 +995,7 @@ def create_fastapi_app(
                 unmatched_meta = False
                 if st == "moved" and exists_in_media:
                     dst_path = Path(dst_raw)
-                    meta_dir = dst_path if is_dir else dst_path.parent
-                    meta = read_meta(meta_dir)
+                    meta, _, _ = read_item_meta(dst_path, real_name, is_dir=is_dir)
                     owner_cat = resolve_moved_item_category(
                         rec,
                         cfg.media_dir,

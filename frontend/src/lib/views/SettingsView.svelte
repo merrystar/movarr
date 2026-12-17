@@ -1916,27 +1916,50 @@
                       </div>
                     </div>
 
-                    <!-- Rename & Wrap in Title Folder -->
+                    <!-- Title Folder Wrapping & Grouping -->
                     <div class="space-y-2.5">
                       <div class="flex items-start gap-2.5">
                         <input
                           type="checkbox"
-                          checked={Boolean(cat.rename_title_folder)}
+                          checked={Boolean(cat.wrap_single_files ?? cat.rename_title_folder)}
                           onchange={(e) => {
-                            cat.rename_title_folder = (e.currentTarget as HTMLInputElement).checked;
-                            if (cat.rename_title_folder && !cat.title_folder_template) {
+                            const checked = (e.currentTarget as HTMLInputElement).checked;
+                            cat.wrap_single_files = checked;
+                            cat.rename_title_folder = checked || (cat.folder_mode ?? 'keep') !== 'keep';
+                            if (checked && !cat.title_folder_template) {
                               cat.title_folder_template = '{title} ({year})';
                             }
                           }}
                           class="mt-0.5 cursor-pointer accent-accent"
                         />
                         <div>
-                          <span class="block text-xs font-semibold text-ink">{m.cat_rename_folder_title()}</span>
-                          <span class="block text-xs text-ink-muted">{m.cat_rename_folder_desc()}</span>
+                          <span class="block text-xs font-semibold text-ink">{m.cat_wrap_single_files_title()}</span>
+                          <span class="block text-xs text-ink-muted">{m.cat_wrap_single_files_desc()}</span>
                         </div>
                       </div>
 
-                      {#if cat.rename_title_folder}
+                      <div class="flex flex-col gap-1 text-xs text-ink-muted">
+                        <span class="font-semibold text-ink">{m.cat_folder_mode_label()}</span>
+                        <select
+                          value={cat.folder_mode ?? (cat.rename_title_folder ? 'rename' : 'keep')}
+                          onchange={(e) => {
+                            const mode = (e.currentTarget as HTMLSelectElement).value as 'keep' | 'rename' | 'wrap';
+                            cat.folder_mode = mode;
+                            cat.rename_title_folder = Boolean(cat.wrap_single_files) || mode !== 'keep';
+                            if (mode !== 'keep' && !cat.title_folder_template) {
+                              cat.title_folder_template = '{title} ({year})';
+                            }
+                          }}
+                          class="field-select text-xs"
+                        >
+                          <option value="keep">{m.cat_folder_mode_keep()}</option>
+                          <option value="rename">{m.cat_folder_mode_rename()}</option>
+                          <option value="wrap">{m.cat_folder_mode_wrap()}</option>
+                        </select>
+                        <span class="text-[11px] text-ink-muted">{m.cat_folder_mode_desc()}</span>
+                      </div>
+
+                      {#if Boolean(cat.wrap_single_files) || (cat.folder_mode && cat.folder_mode !== 'keep')}
                         <div class="rounded-lg border border-line-subtle bg-surface p-3 space-y-2">
                           <div class="flex flex-col gap-1 text-xs text-ink-muted">
                             <span>{m.cat_folder_template_label()}</span>

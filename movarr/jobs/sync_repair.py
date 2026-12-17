@@ -383,7 +383,13 @@ class SyncRepairJob(BaseJob):
                     continue
                 src_name = str(src["name"])
                 is_file = bool(src.get("is_file", False))
-                expected_dst = (folder / src_name) if is_file else folder
+                is_wrapped_folder = bool(src.get("wrapped_folder", False))
+                if is_file:
+                    expected_dst = folder / src_name
+                elif is_wrapped_folder:
+                    expected_dst = folder / str(src.get("leaf_name") or src_name)
+                else:
+                    expected_dst = folder
                 if expected_dst.exists() or expected_dst.is_symlink():
                     confirmed_present_dsts.add(str(expected_dst))
                 existing_rec = self.state.get_moved(src_name, dst_path=str(expected_dst)) or self.state.get_moved(src_name)

@@ -13,7 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import CategoryRule, Config
-from .media_meta import MOVARR_META_FILENAME, can_merge_single_file_into_folder, invalidate_meta_cache
+from .media_meta import (
+    MOVARR_META_FILENAME,
+    can_merge_into_series_folder,
+    can_merge_single_file_into_folder,
+    invalidate_meta_cache,
+)
 from .parser import find_sidecar_subtitles, render_destination_path
 
 log = logging.getLogger("movarr")
@@ -112,17 +117,21 @@ class MoveResult:
     dest_name: str        # Final folder or file name under rel_dir (e.g. "Dune - Part Two (2024)" or "file.mkv")
     is_file: bool         # True if source in INBOX_DIR was a single file
     wrapped_file: bool    # True if a single file was wrapped into <rel_dir>/<dest_name>/<src_name>
+    wrapped_folder: bool = False  # True if a release folder was wrapped into <rel_dir>/<dest_name>/<leaf_name>
+    leaf_name: str = ""           # Inner release folder name when wrapped_folder is True
     sidecars: list[str] = field(default_factory=list)
 
     @property
     def dst_rel_path(self) -> str:
         """Relative path under MEDIA_DIR pointing to the moved folder or file."""
+        if self.wrapped_folder and self.leaf_name:
+            return f"{self.rel_dir}/{self.dest_name}/{self.leaf_name}"
         return f"{self.rel_dir}/{self.dest_name}"
 
     @property
     def title_folder_rel_path(self) -> str:
-        """Relative path to the enclosing title folder (same as dst_rel_path when dir or wrapped)."""
-        return f"{self.rel_dir}/{self.dest_name}" if (not self.is_file or self.wrapped_file) else self.rel_dir
+        """Relative path to the enclosing title/series folder."""
+        return f"{self.rel_dir}/{self.dest_name}" if (not self.is_file or self.wrapped_file or self.wrapped_folder) else self.rel_dir
 
 
 def _ssh_base_cmd(cfg: Config) -> list[str]:
@@ -388,10 +397,10 @@ async def move_item_detailed(
         return r_src, r_dir, r_dst
 
     # Case 1: Single file wrapped into <rel_dir>/<folder_name>/<name>
-    if is_file and clean_folder_name:
+    if is_file and cat.wrap_single_files and clean_folder_name:
         target_folder_path = base_dst_dir / clean_folder_name
         if target_folder_path.exists() or target_folder_path.is_symlink():
-            # Strict rule: only merge single-file into existing single-file folder of the same media
+            # Strict rule: only merge single-file into existing wrapped folder of the same media
             if can_merge_single_file_into_folder(
                 target_folder_path,
                 tmdb_id=tmdb_id,
@@ -432,8 +441,46 @@ async def move_item_detailed(
             sidecars=moved_sidecars,
         )
 
-    # Case 2: Directory renamed to <rel_dir>/<final_folder_name> (never merged into existing folder)
-    if (not is_file) and clean_folder_name:
+    # Case 2a: Directory wrapped into <rel_dir>/<series_folder_name>/<name> (groups multi-season releases)
+    if (not is_file) and cat.folder_mode == "wrap" and clean_folder_name:
+        target_series_path = base_dst_dir / clean_folder_name
+        if target_series_path.exists() or target_series_path.is_symlink():
+            if can_merge_into_series_folder(
+                target_series_path,
+                tmdb_id=tmdb_id,
+                imdb_id=imdb_id,
+                title=matched_title,
+                year=year,
+            ):
+                final_series_name = clean_folder_name
+            else:
+                final_series_name = _pick_unique_folder_name(
+                    base_dst_dir, clean_folder_name, auto_number=auto_number_duplicates
+                )
+        else:
+            final_series_name = clean_folder_name
+
+        wrapped_rel_dir = f"{rel_dir}/{final_series_name}"
+        series_abs_dir = cfg.media_dir / wrapped_rel_dir
+        final_leaf_name = name
+        if (series_abs_dir / name).exists() or (series_abs_dir / name).is_symlink():
+            final_leaf_name = _pick_unique_folder_name(
+                series_abs_dir, name, auto_number=auto_number_duplicates
+            )
+        r_src, r_dir, r_dst = _remote_paths(name, wrapped_rel_dir, final_leaf_name)
+        await _move_paths(cfg, r_src, r_dir, r_dst, local_src, series_abs_dir, target_name=final_leaf_name)
+        invalidate_meta_cache()
+        return MoveResult(
+            rel_dir=rel_dir,
+            dest_name=final_series_name,
+            is_file=False,
+            wrapped_file=False,
+            wrapped_folder=True,
+            leaf_name=final_leaf_name,
+        )
+
+    # Case 2b: Directory renamed to <rel_dir>/<final_folder_name> (never merged into existing folder)
+    if (not is_file) and cat.folder_mode == "rename" and clean_folder_name:
         final_folder_name = _pick_unique_folder_name(
             base_dst_dir, clean_folder_name, auto_number=auto_number_duplicates
         )

@@ -1271,6 +1271,166 @@ class TestMoverAndReorganize(unittest.TestCase):
             assert updated2 is not None
             self.assertEqual(updated2["status"], "pending")
 
+    def test_series_folder_grouping_and_wrap_single_files_split(self) -> None:
+        from movarr.core.config import CategoryRule, SettingsStore
+        from movarr.core.media_meta import compute_expected_dst, read_item_meta, read_meta
+        from movarr.core.state import StateStore
+        from movarr.engine import MovarrEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cfg = _make_cfg(td)
+            cfg.torrent_dir.mkdir(parents=True, exist_ok=True)
+            cfg.media_dir.mkdir(parents=True, exist_ok=True)
+            cfg.move_backend = "local"
+
+            st = SettingsStore(cfg.settings_file)
+            st.data["categories"] = [
+                {
+                    "id": "cat_tv_wrap",
+                    "name": "TV Shows",
+                    "emoji": "📺",
+                    "folder": "TV Shows/{country}",
+                    "tmdb_rule": {"enabled": True, "media_type": "tv", "adult": "exclude"},
+                    "wrap_single_files": True,
+                    "folder_mode": "wrap",
+                    "title_folder_template": "{title} ({year})",
+                    "auto_move": True,
+                },
+                {
+                    "id": "cat_movie_wrap_only",
+                    "name": "Movies",
+                    "emoji": "🎬",
+                    "folder": "Movies/{country}",
+                    "tmdb_rule": {"enabled": True, "media_type": "movie", "adult": "exclude"},
+                    "wrap_single_files": True,
+                    "folder_mode": "keep",
+                    "title_folder_template": "{title} ({year})",
+                    "auto_move": True,
+                },
+            ]
+            st.save()
+            state = StateStore(cfg.db_file)
+            engine = MovarrEngine(cfg, st, state)
+            engine.tr = object()  # type: ignore[assignment]
+            engine.arr = object()  # type: ignore[assignment]
+            engine.tmdb = object()  # type: ignore[assignment]
+
+            # 1) Two seasons of the same series group under one series folder
+            s01 = cfg.torrent_dir / "Black.Mirror.S01.1080p"
+            s01.mkdir()
+            (s01 / "Black.Mirror.S01E01.mkv").write_bytes(b"s1")
+            s02 = cfg.torrent_dir / "Black.Mirror.S02.1080p"
+            s02.mkdir()
+            (s02 / "Black.Mirror.S02E01.mkv").write_bytes(b"s2")
+
+            ok1, d1 = asyncio.run(
+                engine.execute_move(
+                    "Black.Mirror.S01.1080p",
+                    "cat_tv_wrap",
+                    "TMDB",
+                    auto=True,
+                    locale="GB",
+                    matched_title="Black Mirror",
+                    year=2011,
+                    media_type="tv",
+                    origin_country=["GB"],
+                    tmdb_id=42009,
+                    dest_rel_dir="TV Shows/United Kingdom",
+                )
+            )
+            self.assertTrue(ok1, d1)
+            ok2, d2 = asyncio.run(
+                engine.execute_move(
+                    "Black.Mirror.S02.1080p",
+                    "cat_tv_wrap",
+                    "TMDB",
+                    auto=True,
+                    locale="GB",
+                    matched_title="Black Mirror",
+                    year=2011,
+                    media_type="tv",
+                    origin_country=["GB"],
+                    tmdb_id=42009,
+                    dest_rel_dir="TV Shows/United Kingdom",
+                )
+            )
+            self.assertTrue(ok2, d2)
+
+            series_dir = cfg.media_dir / "TV Shows" / "United Kingdom" / "Black Mirror (2011)"
+            self.assertTrue((series_dir / "Black.Mirror.S01.1080p" / "Black.Mirror.S01E01.mkv").is_file())
+            self.assertTrue((series_dir / "Black.Mirror.S02.1080p" / "Black.Mirror.S02E01.mkv").is_file())
+            meta = read_meta(series_dir) or {}
+            src_names = {s.get("name") for s in meta.get("sources", [])}
+            self.assertEqual(src_names, {"Black.Mirror.S01.1080p", "Black.Mirror.S02.1080p"})
+
+            # Both seasons resolve parent series metadata & require no reorganize
+            rec_s1 = state.get("Black.Mirror.S01.1080p")
+            assert rec_s1 is not None
+            tv_cat = st.get_category("cat_tv_wrap")
+            assert tv_cat is not None
+            item_meta, meta_dir, in_parent = read_item_meta(Path(rec_s1["dst_path"]), rec_s1["name"], is_dir=True)
+            self.assertTrue(in_parent)
+            self.assertEqual(meta_dir, series_dir)
+            self.assertEqual((item_meta or {}).get("tmdb_id"), 42009)
+            needs_reorg, _ = compute_expected_dst(rec_s1, tv_cat, cfg.media_dir)
+            self.assertFalse(needs_reorg)
+
+            # Undo S01 restores only S01 and keeps series folder + S02 intact
+            ok_undo, detail_undo = asyncio.run(engine.handle_item_action(rec_s1["id"], "undo"))
+            self.assertTrue(ok_undo, detail_undo)
+            self.assertTrue((cfg.torrent_dir / "Black.Mirror.S01.1080p" / "Black.Mirror.S01E01.mkv").is_file())
+            self.assertTrue((series_dir / "Black.Mirror.S02.1080p" / "Black.Mirror.S02E01.mkv").is_file())
+            meta_after = read_meta(series_dir) or {}
+            self.assertEqual([s.get("name") for s in meta_after.get("sources", [])], ["Black.Mirror.S02.1080p"])
+
+            # 2) wrap_single_files=True + folder_mode='keep': loose file wraps, release folder keeps original name
+            (cfg.torrent_dir / "Whiplash.2014.mkv").write_bytes(b"movie")
+            rel_dir_src = cfg.torrent_dir / "Dune.2021.1080p.BluRay"
+            rel_dir_src.mkdir()
+            (rel_dir_src / "Dune.2021.mkv").write_bytes(b"dune")
+
+            ok_m1, dm1 = asyncio.run(
+                engine.execute_move(
+                    "Whiplash.2014.mkv",
+                    "cat_movie_wrap_only",
+                    "TMDB",
+                    auto=True,
+                    locale="US",
+                    matched_title="Whiplash",
+                    year=2014,
+                    media_type="movie",
+                    origin_country=["US"],
+                    tmdb_id=244786,
+                    dest_rel_dir="Movies/United States",
+                )
+            )
+            self.assertTrue(ok_m1, dm1)
+            self.assertTrue((cfg.media_dir / "Movies" / "United States" / "Whiplash (2014)" / "Whiplash.2014.mkv").is_file())
+
+            ok_m2, dm2 = asyncio.run(
+                engine.execute_move(
+                    "Dune.2021.1080p.BluRay",
+                    "cat_movie_wrap_only",
+                    "TMDB",
+                    auto=True,
+                    locale="US",
+                    matched_title="Dune",
+                    year=2021,
+                    media_type="movie",
+                    origin_country=["US"],
+                    tmdb_id=438631,
+                    dest_rel_dir="Movies/United States",
+                )
+            )
+            self.assertTrue(ok_m2, dm2)
+            self.assertTrue((cfg.media_dir / "Movies" / "United States" / "Dune.2021.1080p.BluRay" / "Dune.2021.mkv").is_file())
+
+            # 3) Legacy rename_title_folder=True migrates cleanly to wrap_single_files=True + folder_mode='rename'
+            migrated = CategoryRule.from_dict({"id": "c1", "name": "Legacy", "folder": "Movies", "rename_title_folder": True})
+            self.assertTrue(migrated.wrap_single_files)
+            self.assertEqual(migrated.folder_mode, "rename")
+
 
 if __name__ == "__main__":
     unittest.main()

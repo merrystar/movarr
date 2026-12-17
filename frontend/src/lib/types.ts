@@ -16,6 +16,8 @@ export interface CategoryRule {
   country_folder_format: string;
   use_country_folder?: boolean;
   write_plexmatch: boolean;
+  wrap_single_files?: boolean;
+  folder_mode?: 'keep' | 'rename' | 'wrap';
   rename_title_folder?: boolean;
   title_folder_template?: string;
   plex_sync_subfolders: boolean;

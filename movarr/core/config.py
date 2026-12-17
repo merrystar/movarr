@@ -231,7 +231,8 @@ class CategoryRule:
     tmdb_rule: TmdbRule = field(default_factory=TmdbRule)
     country_folder_format: str = "none"  # "none" | "english_name" | "locale_code"
     write_plexmatch: bool = False
-    rename_title_folder: bool = False
+    wrap_single_files: bool = False
+    folder_mode: str = "keep"  # "keep" | "rename" | "wrap"
     title_folder_template: str = "{title} ({year})"
     plex_sync_subfolders: bool = False
     arr_type: str = "none"  # "radarr" | "sonarr" | "none"
@@ -243,6 +244,22 @@ class CategoryRule:
     def label(self) -> str:
         """Backward-compatible alias for name."""
         return self.name
+
+    @property
+    def rename_title_folder(self) -> bool:
+        """Backward-compatible alias: True when either single-file wrapping or folder rename/wrap is enabled."""
+        return self.wrap_single_files or self.folder_mode != "keep"
+
+    @rename_title_folder.setter
+    def rename_title_folder(self, value: bool) -> None:
+        enabled = bool(value)
+        self.wrap_single_files = enabled
+        self.folder_mode = "rename" if enabled else "keep"
+
+    @property
+    def uses_title_folder(self) -> bool:
+        """True when title_folder_template is active for single files or folders."""
+        return self.wrap_single_files or self.folder_mode in ("rename", "wrap")
 
     @property
     def has_path_tokens(self) -> bool:
@@ -306,6 +323,18 @@ class CategoryRule:
             raw_folder = f"{raw_folder.rstrip('/')}/{tok}"
             country_fmt = "none"
 
+        # Migrate legacy single boolean `rename_title_folder` into `wrap_single_files` + `folder_mode`
+        legacy_rename = bool(d.get("rename_title_folder", False))
+        if "wrap_single_files" in d:
+            wrap_single = bool(d.get("wrap_single_files", False))
+        else:
+            wrap_single = legacy_rename
+        raw_folder_mode = str(d.get("folder_mode") or "").strip().lower()
+        if raw_folder_mode in ("keep", "rename", "wrap"):
+            folder_mode = raw_folder_mode
+        else:
+            folder_mode = "rename" if legacy_rename else "keep"
+
         return cls(
             id=cid,
             name=cname,
@@ -314,7 +343,8 @@ class CategoryRule:
             tmdb_rule=TmdbRule.from_any(d.get("tmdb_rule")),
             country_folder_format=country_fmt,
             write_plexmatch=bool(d.get("write_plexmatch", False)),
-            rename_title_folder=bool(d.get("rename_title_folder", False)),
+            wrap_single_files=wrap_single,
+            folder_mode=folder_mode,
             title_folder_template=str(d.get("title_folder_template") or "{title} ({year})").strip() or "{title} ({year})",
             plex_sync_subfolders=bool(d.get("plex_sync_subfolders", False)),
             arr_type=str(d.get("arr_type", "none")).strip().lower(),
@@ -333,6 +363,8 @@ class CategoryRule:
             "country_folder_format": self.country_folder_format,
             "use_country_folder": self.use_country_folder,
             "write_plexmatch": self.write_plexmatch,
+            "wrap_single_files": self.wrap_single_files,
+            "folder_mode": self.folder_mode,
             "rename_title_folder": self.rename_title_folder,
             "title_folder_template": self.title_folder_template,
             "plex_sync_subfolders": self.plex_sync_subfolders,

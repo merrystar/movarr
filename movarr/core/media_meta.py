@@ -214,17 +214,66 @@ def can_merge_single_file_into_folder(
     title: str = "",
     year: int | None = None,
 ) -> bool:
-    """Return True ONLY when folder was created from single file(s) of the same media work."""
+    """Return True ONLY when folder is a wrapped title/series folder of the same media work."""
     meta = read_meta(folder)
     if not meta:
         return False
     sources = meta.get("sources")
     if not isinstance(sources, list) or not sources:
         return False
-    # Strict rule: only single-file-to-single-file merges are allowed (never merge into folder-based items)
-    if not all(isinstance(s, dict) and bool(s.get("is_file", False)) for s in sources):
+    # Allow merging single files into folders created from single files or wrapped series folders (never into renamed release folders)
+    if not all(
+        isinstance(s, dict) and (bool(s.get("is_file", False)) or bool(s.get("wrapped_folder", False)))
+        for s in sources
+    ):
         return False
     return _media_identity_matches(meta, tmdb_id=tmdb_id, imdb_id=imdb_id, title=title, year=year)
+
+
+def can_merge_into_series_folder(
+    folder: Path,
+    *,
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+    title: str = "",
+    year: int | None = None,
+) -> bool:
+    """Return True when folder is a Movarr-managed series/title wrapper folder for the same media work."""
+    return can_merge_single_file_into_folder(
+        folder,
+        tmdb_id=tmdb_id,
+        imdb_id=imdb_id,
+        title=title,
+        year=year,
+    )
+
+
+def read_item_meta(
+    dst_path: Path,
+    name: str,
+    *,
+    is_dir: bool | None = None,
+) -> tuple[dict[str, Any] | None, Path, bool]:
+    """Read .movarr.json for a moved item, checking parent folder when dst_path is a wrapped folder/file.
+
+    Returns (meta_dict_or_None, meta_dir, is_in_wrapped_parent).
+    """
+    dir_flag = dst_path.is_dir() if is_dir is None else is_dir
+    if dir_flag:
+        own_meta = read_meta(dst_path)
+        if own_meta:
+            return own_meta, dst_path, False
+        parent_meta = read_meta(dst_path.parent)
+        if parent_meta:
+            sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
+            if any(
+                isinstance(s, dict)
+                and (s.get("name") == name or s.get("leaf_name") == dst_path.name)
+                for s in sources
+            ):
+                return parent_meta, dst_path.parent, True
+        return None, dst_path, False
+    return read_meta(dst_path.parent), dst_path.parent, False
 
 
 def record_folder_source(
@@ -245,6 +294,8 @@ def record_folder_source(
     tmdb_id: int | None = None,
     imdb_id: str = "",
     incomplete: bool = False,
+    wrapped_folder: bool = False,
+    leaf_name: str = "",
 ) -> bool:
     """Create or update <folder>/.movarr.json with full token metadata and source entry."""
     existing = read_meta(folder) or {}
@@ -262,6 +313,11 @@ def record_folder_source(
         "move_backend": move_backend,
         "moved_at": int(time.time()),
     }
+    if wrapped_folder or prev_entry.get("wrapped_folder"):
+        entry["wrapped_folder"] = True
+        eff_leaf = leaf_name or str(prev_entry.get("leaf_name") or source_name)
+        if eff_leaf:
+            entry["leaf_name"] = eff_leaf
     effective_sidecars = prev_entry.get("sidecars") if sidecars is None else sidecars
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
@@ -404,10 +460,15 @@ def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
     except ValueError:
         return False
 
-    # Case 1: dst_path is a media directory -> remove source entry from <dst_path>/.movarr.json
+    # Case 1: dst_path is a media directory -> remove source entry from <dst_path>/.movarr.json or parent series wrapper
     if dst_path.is_dir():
         removed, _ = remove_folder_source(dst_path, name)
-        return removed is not None
+        if removed is not None:
+            return True
+        if dst_path.parent.is_dir():
+            removed_parent, _ = remove_folder_source(dst_path.parent, name)
+            return removed_parent is not None
+        return False
 
     # Case 2: dst_path is a file (either inside a wrapped folder or loose in a bucket dir)
     parent = dst_path.parent
@@ -445,8 +506,7 @@ def is_meta_incomplete(
     name = str(rec.get("name") or "").strip()
     is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
     if preloaded_meta is _UNSET:
-        meta_dir = dst_path if is_dir else dst_path.parent
-        meta = read_meta(meta_dir)
+        meta, _, _ = read_item_meta(dst_path, name, is_dir=is_dir)
     else:
         meta = preloaded_meta
     if not meta:
@@ -494,8 +554,8 @@ def is_meta_unmatched(
     name = str(rec.get("name") or "").strip()
     is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
     if preloaded_meta is _UNSET:
-        meta_dir = dst_path if is_dir else dst_path.parent
-        meta = read_meta(meta_dir) or {}
+        loaded_meta, _, _ = read_item_meta(dst_path, name, is_dir=is_dir)
+        meta = loaded_meta or {}
     else:
         meta = preloaded_meta or {}
     entry: dict[str, Any] = meta
@@ -525,8 +585,7 @@ def resolve_moved_item_category(
         dst_path = Path(dst_raw)
         if preloaded_meta is _UNSET:
             is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
-            meta_dir = dst_path if is_dir else dst_path.parent
-            meta = read_meta(meta_dir)
+            meta, _, _ = read_item_meta(dst_path, str(rec.get("name") or "").strip(), is_dir=is_dir)
         else:
             meta = preloaded_meta
         if meta:
@@ -594,8 +653,8 @@ def compute_expected_dst(
 
     is_dir = cur_path.is_dir() if is_dir_hint is None else is_dir_hint
     if preloaded_meta is _UNSET:
-        meta_dir = cur_path if is_dir else cur_path.parent
-        meta = read_meta(meta_dir) or {}
+        loaded_meta, _, _ = read_item_meta(cur_path, name, is_dir=is_dir)
+        meta = loaded_meta or {}
     else:
         meta = preloaded_meta or {}
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
@@ -645,9 +704,12 @@ def compute_expected_dst(
     if not expected_rel_dir:
         return False, None
 
-    # Compute expected folder name if Title Folder Name Template is enabled
+    # Compute expected folder name if Title Folder Name Template is active for this item type
     rendered_folder = ""
-    if cat.rename_title_folder and title:
+    folder_mode = getattr(cat, "folder_mode", "rename" if getattr(cat, "rename_title_folder", False) else "keep")
+    wrap_single_files = bool(getattr(cat, "wrap_single_files", getattr(cat, "rename_title_folder", False)))
+    needs_title_folder = (folder_mode in ("rename", "wrap")) if is_dir else wrap_single_files
+    if needs_title_folder and title:
         rendered_folder = render_title_folder_name(
             cat.title_folder_template,
             title=title,
@@ -660,9 +722,13 @@ def compute_expected_dst(
         )
 
     if is_dir:
-        leaf = rendered_folder or cur_path.name
-        expected_dst = media_dir / expected_rel_dir / leaf
-    elif rendered_folder:
+        if folder_mode == "wrap" and rendered_folder:
+            expected_dst = media_dir / expected_rel_dir / rendered_folder / cur_path.name
+        elif folder_mode == "rename" and rendered_folder:
+            expected_dst = media_dir / expected_rel_dir / rendered_folder
+        else:
+            expected_dst = media_dir / expected_rel_dir / cur_path.name
+    elif wrap_single_files and rendered_folder:
         expected_dst = media_dir / expected_rel_dir / rendered_folder / cur_path.name
     elif in_wrapped_folder:
         expected_dst = media_dir / expected_rel_dir / cur_path.parent.name / cur_path.name

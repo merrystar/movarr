@@ -596,7 +596,7 @@ class MovarrEngine:
             return False, f"Unknown category: {category_id}"
 
         title_folder_name = ""
-        if cat.rename_title_folder and matched_title:
+        if cat.uses_title_folder and matched_title:
             title_folder_name = render_title_folder_name(
                 cat.title_folder_template,
                 title=matched_title,
@@ -644,16 +644,17 @@ class MovarrEngine:
                 return False, str(exc)
 
             rel_dir = move_res.rel_dir
-            final_dst_path = (
-                self.cfg.media_dir / rel_dir / move_res.dest_name / name
-                if move_res.wrapped_file
-                else self.cfg.media_dir / rel_dir / move_res.dest_name
-            )
+            if move_res.wrapped_file:
+                final_dst_path = self.cfg.media_dir / rel_dir / move_res.dest_name / name
+            elif move_res.wrapped_folder:
+                final_dst_path = self.cfg.media_dir / rel_dir / move_res.dest_name / (move_res.leaf_name or name)
+            else:
+                final_dst_path = self.cfg.media_dir / rel_dir / move_res.dest_name
             title_folder_path = self.cfg.media_dir / move_res.title_folder_rel_path
 
             # Persist self-contained .movarr.json metadata (folder-level or bucket-level for loose files)
             resolved_origin_country = origin_country or normalize_origin_country(fallback_country=country or (locale or "")) or None
-            if not move_res.is_file or move_res.wrapped_file:
+            if not move_res.is_file or move_res.wrapped_file or move_res.wrapped_folder:
                 record_folder_source(
                     title_folder_path,
                     source_name=name,
@@ -670,6 +671,8 @@ class MovarrEngine:
                     primary_genre=primary_genre,
                     tmdb_id=tmdb_id,
                     imdb_id=imdb_id,
+                    wrapped_folder=move_res.wrapped_folder,
+                    leaf_name=move_res.leaf_name,
                 )
             else:
                 record_loose_file_meta(
@@ -970,7 +973,7 @@ class MovarrEngine:
 
                     target_dir_rel = Path(new_rel_dir)
                     wrapped_folder_name = ""
-                    if cat.rename_title_folder and title:
+                    if cat.wrap_single_files and title:
                         wrapped_folder_name = render_title_folder_name(
                             cat.title_folder_template,
                             title=title,
@@ -1053,7 +1056,25 @@ class MovarrEngine:
                     imdb_id = str(existing_meta.get("imdb_id") or "")
 
                     target_folder_name = folder_to_move.name
-                    if cat.rename_title_folder and title:
+                    target_parent_rel = Path(new_rel_dir)
+                    should_wrap_dir = (not is_file_entry) and (not in_wrapped_folder) and cat.folder_mode == "wrap"
+                    should_rename_dir = (
+                        (cat.wrap_single_files if in_wrapped_folder else cat.folder_mode == "rename")
+                        and bool(title)
+                    )
+                    if should_wrap_dir and title:
+                        rendered = render_title_folder_name(
+                            cat.title_folder_template,
+                            title=title,
+                            year=year,
+                            tmdb_id=tmdb_id,
+                            imdb_id=imdb_id,
+                            country=str(locale or ""),
+                            original_name=name,
+                        )
+                        if rendered:
+                            target_parent_rel = target_parent_rel / rendered
+                    elif should_rename_dir:
                         rendered = render_title_folder_name(
                             cat.title_folder_template,
                             title=title,
@@ -1067,34 +1088,52 @@ class MovarrEngine:
                             target_folder_name = rendered
 
                     if (
-                        folder_rel.parent.as_posix().strip("/") == new_rel_dir
+                        folder_rel.parent.as_posix().strip("/") == target_parent_rel.as_posix().strip("/")
                         and target_folder_name == folder_to_move.name
                     ):
-                        return True, f"Already in `{new_rel_dir}/{target_folder_name}`"
+                        return True, f"Already in `{target_parent_rel.as_posix().strip('/')}/{target_folder_name}`"
 
                     await move_media_relative(
-                        self.cfg, folder_rel, Path(new_rel_dir), target_name=target_folder_name
+                        self.cfg, folder_rel, target_parent_rel, target_name=target_folder_name
                     )
-                    moved_folder = self.cfg.media_dir / new_rel_dir / target_folder_name
+                    moved_folder = self.cfg.media_dir / target_parent_rel / target_folder_name
                     new_dst_path = (moved_folder / current_path.name) if in_wrapped_folder else moved_folder
-                    meta = read_meta(moved_folder)
-                    if meta and isinstance(meta.get("sources"), list):
-                        for src in meta["sources"]:
-                            if isinstance(src, dict) and src.get("name") == name:
-                                record_folder_source(
-                                    moved_folder,
-                                    source_name=name,
-                                    is_file=bool(src.get("is_file", False)),
-                                    move_backend=str(src.get("move_backend") or self.cfg.move_backend),
-                                    sidecars=src.get("sidecars"),
-                                    category_id=cat.id,
-                                    media_type=str(meta.get("media_type") or ""),
-                                    title=str(meta.get("title") or ""),
-                                    year=meta.get("year"),
-                                    tmdb_id=meta.get("tmdb_id"),
-                                    imdb_id=str(meta.get("imdb_id") or ""),
-                                )
-                                break
+                    if should_wrap_dir and target_parent_rel != Path(new_rel_dir):
+                        series_dir = self.cfg.media_dir / target_parent_rel
+                        remove_folder_source(moved_folder, name)
+                        record_folder_source(
+                            series_dir,
+                            source_name=name,
+                            is_file=False,
+                            move_backend=self.cfg.move_backend,
+                            category_id=cat.id,
+                            media_type=str(existing_meta.get("media_type") or ""),
+                            title=title,
+                            year=year,
+                            tmdb_id=tmdb_id,
+                            imdb_id=imdb_id,
+                            wrapped_folder=True,
+                            leaf_name=target_folder_name,
+                        )
+                    else:
+                        meta = read_meta(moved_folder)
+                        if meta and isinstance(meta.get("sources"), list):
+                            for src in meta["sources"]:
+                                if isinstance(src, dict) and src.get("name") == name:
+                                    record_folder_source(
+                                        moved_folder,
+                                        source_name=name,
+                                        is_file=bool(src.get("is_file", False)),
+                                        move_backend=str(src.get("move_backend") or self.cfg.move_backend),
+                                        sidecars=src.get("sidecars"),
+                                        category_id=cat.id,
+                                        media_type=str(meta.get("media_type") or ""),
+                                        title=str(meta.get("title") or ""),
+                                        year=meta.get("year"),
+                                        tmdb_id=meta.get("tmdb_id"),
+                                        imdb_id=str(meta.get("imdb_id") or ""),
+                                    )
+                                    break
 
                 # Case 3: Loose unwrapped file -> move file (+ sidecars) and migrate bucket-level .movarr.json['files']
                 else:
@@ -1108,7 +1147,7 @@ class MovarrEngine:
 
                     target_dir_rel = Path(new_rel_dir)
                     wrapped_folder_name = ""
-                    if cat.rename_title_folder and title:
+                    if cat.wrap_single_files and title:
                         wrapped_folder_name = render_title_folder_name(
                             cat.title_folder_template,
                             title=title,
@@ -1325,6 +1364,8 @@ class MovarrEngine:
                                 restored_meta.unlink()
                             except OSError:
                                 pass
+                        if matched_src is not None:
+                            remove_folder_source(parent_dir, name)
                         if parent_dir != self.cfg.media_dir:
                             if is_effectively_empty_dir(parent_dir):
                                 await remove_empty_media_dir(self.cfg, parent_dir.relative_to(self.cfg.media_dir))

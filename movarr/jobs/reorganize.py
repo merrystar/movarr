@@ -401,10 +401,13 @@ class ReorganizeMediaJob(BaseJob):
                     base_dir = Path(cat.base_folder or cat.folder)
                     dst_rel_dir = base_dir / target_locale if (target_locale and cat.use_country_folder) else base_dir
 
-                # Apply Title Folder Name Template when enabled on the category
+                # Apply Title Folder Name Template when enabled for this item type
                 is_dir_item = full_path.is_dir()
                 rendered_folder_name = ""
-                if cat.rename_title_folder and res.matched_title:
+                needs_title_folder = (
+                    cat.folder_mode in ("rename", "wrap") if is_dir_item else cat.wrap_single_files
+                )
+                if needs_title_folder and res.matched_title:
                     rendered_folder_name = render_title_folder_name(
                         cat.title_folder_template,
                         title=res.matched_title,
@@ -416,11 +419,15 @@ class ReorganizeMediaJob(BaseJob):
                         original_name=src_rel.name,
                     )
 
-                if is_dir_item and rendered_folder_name:
+                if is_dir_item and cat.folder_mode == "wrap" and rendered_folder_name:
+                    move_parent_rel = dst_rel_dir / rendered_folder_name
+                    target_leaf_name = src_rel.name
+                    dst_rel = move_parent_rel / src_rel.name
+                elif is_dir_item and cat.folder_mode == "rename" and rendered_folder_name:
                     move_parent_rel = dst_rel_dir
                     target_leaf_name = rendered_folder_name
                     dst_rel = dst_rel_dir / rendered_folder_name
-                elif (not is_dir_item) and rendered_folder_name:
+                elif (not is_dir_item) and cat.wrap_single_files and rendered_folder_name:
                     move_parent_rel = dst_rel_dir / rendered_folder_name
                     target_leaf_name = src_rel.name
                     dst_rel = move_parent_rel / src_rel.name
