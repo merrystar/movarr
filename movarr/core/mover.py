@@ -221,27 +221,23 @@ async def _move_paths(
     dst_name = target_name or local_src.name
     # Backend 1: ssh_windows -- instant same-volume move (-LiteralPath handles brackets/Unicode safely)
     if cfg.move_backend == "ssh_windows":
-        if not local_dst_dir.exists():
-            try:
-                local_dst_dir.mkdir(parents=True, exist_ok=True)
-                os.chmod(local_dst_dir, 0o777)
-            except OSError as exc:
-                log.warning("Could not pre-create %s via NFS: %s", local_dst_dir, exc)
-
+        local_dst_dir.mkdir(parents=True, exist_ok=True)
         src_b64 = base64.b64encode(remote_src.encode("utf-8")).decode("ascii")
-        dst_dir_b64 = base64.b64encode(remote_dst_dir.encode("utf-8")).decode("ascii")
         dst_b64 = base64.b64encode(remote_dst.encode("utf-8")).decode("ascii")
         ps_script = (
             "$ErrorActionPreference='Stop'; "
             f"$src=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{src_b64}')); "
-            f"$dstDir=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{dst_dir_b64}')); "
             f"$dst=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{dst_b64}')); "
             "if (-not (Test-Path -LiteralPath $src)) { throw \"Source not found: $src\" }; "
-            "if (-not (Test-Path -LiteralPath $dstDir)) { "
-            "New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }; "
             "if (Test-Path -LiteralPath $dst) { throw \"Destination already exists: $dst\" }; "
             "Move-Item -LiteralPath $src -Destination $dst; "
-            "try { icacls.exe $dst /reset /T /C /Q | Out-Null } catch {}"
+            # Skip icacls /reset for Windows Server for NFS POSIX-owned items (S-1-5-88-*):
+            # /reset strips NFS group/other/mode ACEs while CREATOR OWNER inheritance re-applies only
+            # S-1-5-88-1-<uid>, causing Server for NFS to report mode 0700 and lock out other UIDs (e.g. Plex).
+            "$dstOwner = ''; try { $dstOwner = (Get-Acl -LiteralPath $dst).Owner } catch {}; "
+            "if ($dstOwner -notlike 'S-1-5-88-*') { "
+            "try { icacls.exe $dst /reset /T /C /Q | Out-Null } catch {} "
+            "}"
         )
         encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
         cmd = _ssh_base_cmd(cfg) + [
@@ -254,9 +250,9 @@ async def _move_paths(
 
     # Backend 2: ssh_linux -- instant move on remote Linux file server (e.g. ZFS)
     if cfg.move_backend == "ssh_linux":
+        local_dst_dir.mkdir(parents=True, exist_ok=True)
         remote_cmd = (
             f"(test -e {shlex.quote(remote_src)} || test -L {shlex.quote(remote_src)}) || {{ echo 'Source not found' >&2; exit 2; }}; "
-            f"mkdir -p -- {shlex.quote(remote_dst_dir)}; "
             f"(test ! -e {shlex.quote(remote_dst)} && test ! -L {shlex.quote(remote_dst)}) || {{ echo 'Destination already exists' >&2; exit 3; }}; "
             f"mv -- {shlex.quote(remote_src)} {shlex.quote(remote_dst)}"
         )
