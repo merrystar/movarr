@@ -730,6 +730,10 @@
   "plexmatch_include_episodes_title": ".plexmatch에 파일별 에피소드 매핑 포함",
   "plexmatch_include_episodes_desc": "끄면 Movarr는 제목·ID 헤더만 작성하며, 사용자가 직접 아래에 적은 커스텀 규칙은 그대로 보존합니다.",
   "plexmatch_code_empty_placeholder": "비움 (제외)",
+  "plexmatch_close_btn": "닫기",
+  "plexmatch_discard_title": "저장하지 않은 .plexmatch 변경사항",
+  "plexmatch_discard_desc": "저장하지 않은 .plexmatch 변경사항이 있습니다. 저장하지 않고 닫을까요?",
+  "plexmatch_discard_confirm": "저장하지 않고 닫기",
 
   "jobs_status_idle": "대기",
   "jobs_status_running": "실행 중",

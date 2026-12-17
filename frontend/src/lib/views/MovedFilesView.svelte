@@ -186,6 +186,27 @@
   let plexmatchBatchFolder = $state('__all__');
   let plexmatchBatchStart = $state('SP01');
   let plexmatchShowPreview = $state(true);
+  let confirmDiscardPlexmatch = $state(false);
+
+  const plexmatchIsDirty = $derived.by(() => {
+    if (!plexmatchData) return false;
+    if (plexmatchIncludeEpisodes !== Boolean(plexmatchData.include_episodes)) return true;
+    for (const e of plexmatchData.entries) {
+      const cur = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
+      const orig = (e.effective_hint ?? '').trim().toUpperCase();
+      if (cur !== orig) return true;
+    }
+    return false;
+  });
+
+  function requestClosePlexmatchModal() {
+    if (plexmatchSaving) return;
+    if (plexmatchIsDirty) {
+      confirmDiscardPlexmatch = true;
+    } else {
+      plexmatchModalItem = null;
+    }
+  }
 
   const livePlexmatchPreview = $derived.by(() => {
     if (!plexmatchData) return '';
@@ -1366,7 +1387,7 @@
   open={plexmatchModalItem !== null}
   title={m.plexmatch_modal_title()}
   maxWidth="max-w-3xl"
-  onclose={() => { if (!plexmatchSaving) plexmatchModalItem = null; }}
+  onclose={requestClosePlexmatchModal}
 >
   {#if plexmatchLoading}
     <p class="py-6 text-center text-xs text-ink-muted">{m.plexmatch_loading()}</p>
@@ -1502,11 +1523,33 @@
     </div>
   {/if}
   {#snippet actions()}
-    <Button variant="secondary" disabled={plexmatchSaving} onclick={() => { plexmatchModalItem = null; }}>
-      {m.btn_cancel()}
+    <Button variant="secondary" disabled={plexmatchSaving} onclick={requestClosePlexmatchModal}>
+      {m.plexmatch_close_btn()}
     </Button>
     <Button variant="primary" disabled={plexmatchLoading || plexmatchSaving || !plexmatchData} onclick={savePlexmatchModal}>
       {plexmatchSaving ? m.plexmatch_saving() : m.plexmatch_save_btn()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={confirmDiscardPlexmatch}
+  title={m.plexmatch_discard_title()}
+  onclose={() => { confirmDiscardPlexmatch = false; }}
+>
+  <p>{m.plexmatch_discard_desc()}</p>
+  {#snippet actions()}
+    <Button variant="secondary" onclick={() => { confirmDiscardPlexmatch = false; }}>
+      {m.btn_stay()}
+    </Button>
+    <Button
+      variant="danger"
+      onclick={() => {
+        confirmDiscardPlexmatch = false;
+        plexmatchModalItem = null;
+      }}
+    >
+      {m.plexmatch_discard_confirm()}
     </Button>
   {/snippet}
 </Modal>

@@ -728,6 +728,10 @@
   "plexmatch_include_episodes_title": "Include per-file episode mappings in .plexmatch",
   "plexmatch_include_episodes_desc": "When disabled, Movarr only writes title/ID headers and preserves any custom rules you added below.",
   "plexmatch_code_empty_placeholder": "Omit (empty)",
+  "plexmatch_close_btn": "Close",
+  "plexmatch_discard_title": "Unsaved .plexmatch Changes",
+  "plexmatch_discard_desc": "You have unsaved .plexmatch changes. Close without saving?",
+  "plexmatch_discard_confirm": "Close Without Saving",
 
   "jobs_status_idle": "Idle",
   "jobs_status_running": "Running",

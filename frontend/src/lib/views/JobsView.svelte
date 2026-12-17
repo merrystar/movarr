@@ -488,7 +488,7 @@
                 </button>
               {/if}
               <h3 class="text-sm font-semibold text-accent">{formatJobName(job)}</h3>
-              <span class={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusBadgeClass(job.status)}`}>
+              <span class={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(job.status)}`}>
                 {formatJobStatus(job.status)}{job.dry_run && job.status !== 'idle' ? ` · ${m.jobs_dry_run()}` : ''}
               </span>
               {#if job.duration_sec !== null && !isRunning}
