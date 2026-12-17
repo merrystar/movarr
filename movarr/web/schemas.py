@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover - lightweight unit-test stub fallback
 # --- Shared Literal Enums (rendered as dropdowns in Swagger UI) ---
 
 ItemStatusFilter = Literal["all", "pending", "moved", "ignored", "skipped", "existing_skipped"]
-ItemActionType = Literal["move", "reclassify", "reorganize", "undo", "ignore"]
+ItemActionType = Literal["move", "reclassify", "reorganize", "undo", "ignore", "restore_original_name"]
 BulkItemActionType = Literal["move", "move_suggested", "reclassify", "undo", "ignore", "delete_records"]
 DownloadActionType = Literal["pause", "resume", "remove"]
 JobNotifyPolicy = Literal["on_changes_or_error", "always", "on_error", "never"]

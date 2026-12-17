@@ -175,6 +175,7 @@ export interface TrackedItem {
   matched_title: string;
   tmdb_id: number | null;
   imdb_id?: string;
+  dst_path?: string;
   reason: string;
   updated_at: number;
   can_classify: boolean;
@@ -184,6 +185,9 @@ export interface TrackedItem {
   unmatched_meta?: boolean;
   can_edit_plexmatch?: boolean;
   has_custom_plexmatch?: boolean;
+  can_restore_original_name?: boolean;
+  original_name?: string;
+  can_delete_from_disk?: boolean;
 }
 
 export interface DownloadBackendInfo {

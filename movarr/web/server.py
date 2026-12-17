@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import platform
+import shutil
 import sqlite3
 import sys
 import time
@@ -85,15 +86,19 @@ from ..core.i18n import normalize_ui_language
 from ..core.media_meta import (
     cleanup_meta_for_record,
     compute_expected_dst,
+    get_source_original_name,
     invalidate_meta_cache,
     is_meta_incomplete,
     is_meta_unmatched,
+    pop_loose_file_meta,
     probe_media_path,
     read_item_meta,
     read_meta,
+    remove_folder_source,
     resolve_moved_item_category,
     set_plexmatch_episodes,
 )
+from ..core.mover import is_effectively_empty_dir
 from ..core.plexmatch import (
     MANAGED_EPISODES_START,
     build_episode_mapping_entries,
@@ -245,6 +250,149 @@ async def remove_item_record(
         if dst_raw:
             invalidate_meta_cache(Path(dst_raw))
     return deleted
+
+
+async def remove_item_from_disk(
+    cfg: Config,
+    settings: SettingsStore,
+    state: StateStore,
+    bot_hub: InteractiveBotHub | None,
+    item_id: str,
+) -> tuple[bool, str, str]:
+    """Permanently delete a tracked item's files/folder from disk along with DB record, metadata, sidecars, and empty wrapper dirs.
+
+    Returns (ok, detail, plex_refresh_rel_dir).
+    """
+    rec = state.get_by_id(item_id)
+    if not rec:
+        return False, "Record not found", ""
+
+    st = str(rec.get("status") or "")
+    name = str(rec.get("name") or "").strip()
+    plex_refresh_rel = ""
+
+    def _delete_fs() -> tuple[bool, str, str]:
+        if st == "moved":
+            dst_raw = str(rec.get("dst_path") or "").strip()
+            if not dst_raw:
+                return False, "Missing destination path", ""
+            target = Path(dst_raw)
+            media_root = cfg.media_dir.resolve()
+            try:
+                parent_resolved = target.parent.resolve()
+                target_resolved = target.resolve() if not target.is_symlink() else (parent_resolved / target.name)
+            except OSError as exc:
+                return False, f"Failed to resolve path: {exc}", ""
+            if target_resolved == media_root or media_root not in target_resolved.parents:
+                return False, "Refusing to delete path outside MEDIA_DIR", ""
+            if not target.exists() and not target.is_symlink():
+                return False, "Target path does not exist on disk", ""
+
+            is_file = target.is_file() or (target.is_symlink() and not target.is_dir())
+            parent_dir = target.parent
+            parent_meta = read_meta(parent_dir) if parent_dir != cfg.media_dir else None
+            parent_sources = (
+                parent_meta.get("sources")
+                if isinstance(parent_meta, dict) and isinstance(parent_meta.get("sources"), list)
+                else []
+            )
+            matched_parent_src = next(
+                (
+                    s
+                    for s in parent_sources
+                    if isinstance(s, dict)
+                    and (get_source_original_name(s) == name or s.get("leaf_name") == target.name)
+                ),
+                None,
+            )
+            loose_entry = (
+                parent_meta["files"].get(target.name)
+                if isinstance(parent_meta, dict) and isinstance(parent_meta.get("files"), dict) and is_file
+                else None
+            )
+            sidecars = list((matched_parent_src or loose_entry or {}).get("sidecars") or [])
+
+            try:
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                if is_file:
+                    for sub_name in sidecars:
+                        sub_p = parent_dir / str(sub_name)
+                        if sub_p.exists() or sub_p.is_symlink():
+                            try:
+                                sub_p.unlink()
+                            except OSError:
+                                pass
+            except OSError as exc:
+                return False, f"Failed to delete from disk: {exc}", ""
+
+            refresh_dir = parent_dir
+            if matched_parent_src is not None:
+                _, remaining = remove_folder_source(parent_dir, get_source_original_name(matched_parent_src) or name)
+                cat_roots = {
+                    (cfg.media_dir / (c.base_folder or c.folder).strip("/")).resolve()
+                    for c in settings.categories
+                    if (c.base_folder or c.folder).strip("/")
+                }
+                if (
+                    remaining == 0
+                    and parent_dir.resolve() != media_root
+                    and parent_dir.resolve() not in cat_roots
+                    and parent_dir.is_dir()
+                    and is_effectively_empty_dir(parent_dir)
+                ):
+                    try:
+                        shutil.rmtree(parent_dir)
+                        refresh_dir = parent_dir.parent
+                    except OSError:
+                        pass
+            elif loose_entry is not None:
+                pop_loose_file_meta(parent_dir, target.name)
+
+            rel_refresh = ""
+            try:
+                rel_refresh = refresh_dir.relative_to(cfg.media_dir).as_posix()
+            except ValueError:
+                rel_refresh = ""
+            return True, f"Deleted '{target.name}' from disk", rel_refresh
+
+        # Non-moved item inside INBOX_DIR
+        if not name or "/" in name or "\\" in name or name in (".", ".."):
+            return False, "Invalid item name", ""
+        target = cfg.torrent_dir / name
+        inbox_root = cfg.torrent_dir.resolve()
+        try:
+            target_resolved = target.parent.resolve() / target.name
+        except OSError as exc:
+            return False, f"Failed to resolve path: {exc}", ""
+        if target_resolved == inbox_root or inbox_root not in target_resolved.parents:
+            return False, "Refusing to delete path outside INBOX_DIR", ""
+        if not target.exists() and not target.is_symlink():
+            return False, "Item does not exist in Inbox", ""
+        try:
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.is_dir():
+                shutil.rmtree(target)
+        except OSError as exc:
+            return False, f"Failed to delete from Inbox: {exc}", ""
+        return True, f"Deleted '{name}' from Inbox", ""
+
+    ok, detail, plex_refresh_rel = await asyncio.to_thread(_delete_fs)
+    if not ok:
+        return False, detail, ""
+
+    if st == "pending" and rec.get("message_id") and bot_hub:
+        await bot_hub.discord.edit_prompt(
+            rec.get("message_id"),
+            t("bot_source_removed", settings.ui_language, name=name),
+        )
+    state.delete_by_id(item_id)
+    invalidate_meta_cache()
+    log.info("Removed item from disk (%s): %s", st, name or item_id)
+    return True, detail, plex_refresh_rel
 
 
 def create_fastapi_app(
@@ -1006,6 +1154,8 @@ def create_fastapi_app(
                 unmatched_meta = False
                 can_edit_plexmatch = False
                 has_custom_plexmatch = False
+                can_restore_original_name = False
+                original_name = ""
                 if st == "moved" and exists_in_media:
                     dst_path = Path(dst_raw)
                     meta, _, _ = read_item_meta(dst_path, real_name, is_dir=is_dir)
@@ -1030,6 +1180,18 @@ def create_fastapi_app(
                             or meta.get("plexmatch_include_episodes") is False
                         )
                     )
+                    if is_dir and isinstance(meta, dict):
+                        srcs = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+                        if (
+                            len(srcs) == 1
+                            and isinstance(srcs[0], dict)
+                            and not srcs[0].get("is_file")
+                            and not srcs[0].get("wrapped_folder")
+                        ):
+                            orig_n = get_source_original_name(srcs[0])
+                            if orig_n and orig_n != dst_path.name and "/" not in orig_n and "\\" not in orig_n:
+                                can_restore_original_name = True
+                                original_name = orig_n
                     incomplete_meta = is_meta_incomplete(
                         rec,
                         cfg.media_dir,
@@ -1081,6 +1243,9 @@ def create_fastapi_app(
                     "unmatched_meta": unmatched_meta,
                     "can_edit_plexmatch": can_edit_plexmatch,
                     "has_custom_plexmatch": has_custom_plexmatch,
+                    "can_restore_original_name": can_restore_original_name,
+                    "original_name": original_name,
+                    "can_delete_from_disk": bool((st == "moved" and exists_in_media) or (st != "moved" and exists_in_torrent)),
                 })
             return out
 
@@ -1298,9 +1463,26 @@ def create_fastapi_app(
         res_payload["plex_refreshed"] = plex_refreshed
         return res_payload
 
-    @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record", response_model=OkResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
-    async def delete_item_record(item_id: str) -> dict[str, Any]:
+    @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record (Optionally Delete Files)", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def delete_item_record(
+        item_id: str,
+        delete_files: bool = Query(default=False, description="Also permanently delete the underlying files/folder from disk."),
+    ) -> dict[str, Any]:
         iid = item_id.strip()
+        if delete_files:
+            ok, detail, plex_rel = await remove_item_from_disk(cfg, settings, state, bot_hub, iid)
+            if not ok:
+                status_code = 404 if detail == "Record not found" else 400
+                raise HTTPException(status_code=status_code, detail=detail)
+            if plex_rel and settings.integration_enabled("plex"):
+                try:
+                    from ..integrations.clients import refresh_plex_path
+
+                    async with aiohttp.ClientSession() as session:
+                        await refresh_plex_path(cfg, session, plex_rel)
+                except Exception as exc:
+                    log.warning("Plex refresh after delete_files failed: %s", exc)
+            return {"ok": True, "detail": detail}
         if not await remove_item_record(cfg, settings, state, bot_hub, iid):
             raise HTTPException(status_code=404, detail="Record not found")
         return {"ok": True, "detail": "Record removed"}

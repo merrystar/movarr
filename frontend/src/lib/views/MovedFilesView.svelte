@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, MoreVertical } from 'lucide-svelte';
   import Button from '../components/Button.svelte';
   import Chip from '../components/Chip.svelte';
   import DownloadsPanel from '../components/DownloadsPanel.svelte';
+  import DropdownMenu from '../components/DropdownMenu.svelte';
   import Modal from '../components/Modal.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
   import * as m from '../../paraglide/messages';
@@ -44,7 +45,7 @@
     pageSize: number;
   }
 
-  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped', 'incomplete_meta', 'unmatched_meta']);
+  const VALID_STATUS_FILTERS = new Set(['moved', 'ignored', 'skipped', 'all', 'existing_skipped', 'incomplete_meta', 'unmatched_meta', 'duplicate_id']);
   const VALID_SORT_KEYS = new Set<SortKey>(['name', 'destination', 'status', 'updated']);
   const VALID_PAGE_SIZES = new Set([25, 50, 100, 200]);
 
@@ -153,7 +154,77 @@
   let bulkBusy = $state(false);
   let confirmBulkDelete = $state(false);
   let confirmBulkUndo = $state(false);
+  let confirmBulkReclassify = $state(false);
   let confirmSingleDelete = $state<TrackedItem | null>(null);
+  let confirmDeleteFromDisk = $state<TrackedItem | null>(null);
+  let confirmReclassifyItem = $state<TrackedItem | null>(null);
+  let confirmRestoreNameItem = $state<TrackedItem | null>(null);
+  let openActionMenuId = $state<string | null>(null);
+  let openActionMenuAnchor = $state<HTMLElement | undefined>(undefined);
+
+  const openActionMenuItem = $derived(
+    openActionMenuId ? items.find((it) => it.id === openActionMenuId) ?? null : null
+  );
+
+  interface DuplicateIdInfo {
+    count: number;
+    others: string[];
+    query: string;
+  }
+
+  const duplicateIdByItemId = $derived.by(() => {
+    const tmdbMap = new Map<number, TrackedItem[]>();
+    const imdbMap = new Map<string, TrackedItem[]>();
+    for (const it of items) {
+      if (it.status !== 'moved') continue;
+      if (it.tmdb_id) {
+        const arr = tmdbMap.get(it.tmdb_id) ?? [];
+        arr.push(it);
+        tmdbMap.set(it.tmdb_id, arr);
+      }
+      const imdb = (it.imdb_id || '').trim().toLowerCase();
+      if (imdb) {
+        const arr = imdbMap.get(imdb) ?? [];
+        arr.push(it);
+        imdbMap.set(imdb, arr);
+      }
+    }
+    const out = new Map<string, DuplicateIdInfo>();
+    for (const it of items) {
+      if (it.status !== 'moved') continue;
+      const peers = new Map<string, TrackedItem>();
+      let query = '';
+      if (it.tmdb_id) {
+        const grp = tmdbMap.get(it.tmdb_id);
+        if (grp && grp.length > 1) {
+          for (const p of grp) peers.set(p.id, p);
+          query = String(it.tmdb_id);
+        }
+      }
+      const imdb = (it.imdb_id || '').trim().toLowerCase();
+      if (imdb) {
+        const grp = imdbMap.get(imdb);
+        if (grp && grp.length > 1) {
+          for (const p of grp) peers.set(p.id, p);
+          if (!query) query = it.imdb_id || imdb;
+        }
+      }
+      if (peers.size > 1) {
+        const others = Array.from(peers.values())
+          .filter((p) => p.id !== it.id)
+          .map((p) => p.name);
+        out.set(it.id, { count: peers.size, others, query });
+      }
+    }
+    return out;
+  });
+
+  function currentFolderBasename(it: TrackedItem): string {
+    const raw = (it.dst_path || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!raw) return it.name;
+    const idx = raw.lastIndexOf('/');
+    return idx >= 0 ? raw.slice(idx + 1) : raw;
+  }
 
   interface PlexmatchEntry {
     rel_path: string;
@@ -509,6 +580,7 @@
     { value: 'existing_skipped', label: m.history_filter_existing() },
     { value: 'incomplete_meta', label: m.history_filter_incomplete_meta() },
     { value: 'unmatched_meta', label: m.history_filter_unmatched_meta() },
+    { value: 'duplicate_id', label: m.history_filter_duplicate_id() },
   ];
 
   const pageSizeOptions: SelectOption[] = [
@@ -544,12 +616,14 @@
           if (!it.incomplete_meta) return false;
         } else if (statusFilter === 'unmatched_meta') {
           if (!it.unmatched_meta) return false;
+        } else if (statusFilter === 'duplicate_id') {
+          if (!duplicateIdByItemId.has(it.id)) return false;
         } else if (statusFilter !== 'all' && it.status !== statusFilter) {
           return false;
         }
       }
       if (q) {
-        const hay = `${it.name} ${it.category} ${it.matched_title} ${it.reason}`.toLowerCase();
+        const hay = `${it.name} ${it.category} ${it.matched_title} ${it.tmdb_id ?? ''} ${it.imdb_id ?? ''} ${it.reason}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -646,6 +720,9 @@
   const classifiableSelected = $derived(
     selectedItems.filter((it) => it.can_classify)
   );
+  const movedClassifiableSelected = $derived(
+    classifiableSelected.filter((it) => it.status === 'moved')
+  );
   const suggestedSelected = $derived(
     selectedItems.filter((it) => it.can_classify && Boolean(it.suggested_id))
   );
@@ -732,6 +809,7 @@
     bulkBusy = true;
     confirmBulkDelete = false;
     confirmBulkUndo = false;
+    confirmBulkReclassify = false;
     try {
       const res = await fetch('/api/items/bulk-action', {
         method: 'POST',
@@ -800,7 +878,10 @@
     }
   }
 
-  async function runAction(it: TrackedItem, action: 'move' | 'ignore' | 'reorganize' | 'reclassify' | 'undo') {
+  async function runAction(
+    it: TrackedItem,
+    action: 'move' | 'ignore' | 'reorganize' | 'reclassify' | 'undo' | 'restore_original_name'
+  ) {
     busyIds[it.id] = true;
     try {
       const res = await fetch(`/api/items/${encodeURIComponent(it.id)}/action`, {
@@ -830,10 +911,11 @@
     }
   }
 
-  async function removeSingleRecord(it: TrackedItem) {
+  async function removeSingleRecord(it: TrackedItem, deleteFiles = false) {
     busyIds[it.id] = true;
     try {
-      const res = await fetch(`/api/items/${encodeURIComponent(it.id)}`, { method: 'DELETE' });
+      const url = `/api/items/${encodeURIComponent(it.id)}${deleteFiles ? '?delete_files=true' : ''}`;
+      const res = await fetch(url, { method: 'DELETE' });
       const data = await res.json();
       if (res.ok && data.ok) {
         const next = { ...selectedIds };
@@ -999,7 +1081,13 @@
           <button
             type="button"
             disabled={bulkBusy}
-            onclick={() => runBulkAction('reclassify')}
+            onclick={() => {
+              if (movedClassifiableSelected.length > 0) {
+                confirmBulkReclassify = true;
+              } else {
+                void runBulkAction('reclassify');
+              }
+            }}
             data-tooltip={m.queue_tip_bulk_reclassify()}
             class="h-[34px] rounded-lg bg-surface-muted px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover-strong disabled:opacity-50"
           >
@@ -1190,11 +1278,25 @@
                   {#if it.has_custom_plexmatch}
                     <Chip variant="accent" class="whitespace-nowrap">{m.badge_custom_plexmatch()}</Chip>
                   {/if}
+                  {#if duplicateIdByItemId.has(it.id)}
+                    {@const dup = duplicateIdByItemId.get(it.id)!}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        search = dup.query;
+                        currentPage = 1;
+                      }}
+                      data-tooltip={m.badge_duplicate_id_tip({ others: dup.others.slice(0, 3).join(', ') + (dup.others.length > 3 ? ` (+${dup.others.length - 3})` : '') })}
+                      class="cursor-pointer transition-opacity hover:opacity-80"
+                    >
+                      <Chip variant="warn" class="whitespace-nowrap">{m.badge_duplicate_id({ count: dup.count })}</Chip>
+                    </button>
+                  {/if}
                 </div>
               </td>
               <td class="px-3 py-3 align-top">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  {#if it.can_classify && categoryOptions.length > 0}
+                <div class="flex flex-nowrap items-center gap-1.5">
+                  {#if categoryOptions.length > 0}
                     <div class="inline-flex shrink-0 items-center gap-1.5">
                       <div class="w-36">
                         <SearchableSelect
@@ -1203,13 +1305,14 @@
                           placeholder={m.placeholder_category()}
                           searchable={false}
                           compact={true}
+                          disabled={!it.can_classify || busyIds[it.id]}
                           onchange={(val) => { pickedCategory[it.id] = val; }}
                         />
                       </div>
                       <Button
                         variant="primary"
                         size="xs"
-                        disabled={busyIds[it.id] || !getSelectedCat(it)}
+                        disabled={!it.can_classify || busyIds[it.id] || !getSelectedCat(it)}
                         onclick={() => runAction(it, 'move')}
                         title={it.status === 'moved'
                           ? m.queue_tip_relocate()
@@ -1218,69 +1321,24 @@
                         {busyIds[it.id] ? '...' : m.action_move()}
                       </Button>
                     </div>
-                    {#if it.needs_reorganize}
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={busyIds[it.id]}
-                        onclick={() => runAction(it, 'reorganize')}
-                        title={m.queue_tip_reorganize()}
-                      >
-                        {m.action_reorganize()}
-                      </Button>
-                    {/if}
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      disabled={busyIds[it.id]}
-                      onclick={() => runAction(it, 'reclassify')}
-                      title={m.queue_tip_reclassify()}
-                    >
-                      {m.action_reclassify()}
-                    </Button>
-                    {#if it.status === 'moved'}
-                      {#if it.can_edit_plexmatch}
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          disabled={busyIds[it.id]}
-                          onclick={() => openPlexmatchModal(it)}
-                          title={m.plexmatch_btn_tip()}
-                        >
-                          {m.plexmatch_btn()}
-                        </Button>
-                      {/if}
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={busyIds[it.id]}
-                        onclick={() => { confirmUndoItem = it; }}
-                        title={m.queue_tip_undo()}
-                      >
-                        {m.action_undo()}
-                      </Button>
-                    {/if}
-                    {#if it.status !== 'ignored' && it.status !== 'moved'}
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={busyIds[it.id]}
-                        onclick={() => runAction(it, 'ignore')}
-                        title={m.queue_tip_ignore()}
-                      >
-                        {m.action_ignore()}
-                      </Button>
-                    {/if}
                   {/if}
-                  <Button
-                    variant="danger"
-                    size="xs"
+                  <button
+                    type="button"
                     disabled={busyIds[it.id]}
-                    onclick={() => { confirmSingleDelete = it; }}
-                    title={m.queue_tip_remove_record()}
+                    onclick={(e) => {
+                      if (openActionMenuId === it.id) {
+                        openActionMenuId = null;
+                      } else {
+                        openActionMenuAnchor = e.currentTarget as HTMLElement;
+                        openActionMenuId = it.id;
+                      }
+                    }}
+                    data-tooltip={m.action_more_tip()}
+                    aria-label={m.action_more_tip()}
+                    class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {m.action_remove_record()}
-                  </Button>
+                    <MoreVertical class="h-4 w-4" />
+                  </button>
                 </div>
               </td>
               <td class="whitespace-nowrap px-3 py-3 align-top text-xs text-ink-muted">
@@ -1444,6 +1502,240 @@
     </Button>
     <Button variant="danger" disabled={bulkBusy} onclick={() => runBulkAction('delete_records')}>
       {bulkBusy ? m.bulk_processing() : m.action_remove_record()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<DropdownMenu
+  open={openActionMenuItem !== null}
+  anchor={openActionMenuAnchor}
+  minWidth={195}
+  estimatedHeight={300}
+  onclose={() => { openActionMenuId = null; }}
+>
+  {#if openActionMenuItem}
+    {@const it = openActionMenuItem}
+    {@const canReorg = Boolean(it.can_classify && it.needs_reorganize)}
+    {@const canReclass = Boolean(it.can_classify)}
+    {@const canPlexmatch = Boolean(it.status === 'moved' && it.can_edit_plexmatch)}
+    {@const canRestore = Boolean(it.can_restore_original_name)}
+    {@const canUndo = Boolean(it.can_classify && it.status === 'moved')}
+    {@const canIgnore = Boolean(it.can_classify && it.status !== 'ignored' && it.status !== 'moved')}
+    {@const canDeleteDisk = Boolean(it.can_delete_from_disk)}
+    <div class="py-1 text-xs">
+      <button
+        type="button"
+        disabled={!canReorg || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; void runAction(target, 'reorganize'); }}
+        data-tooltip={m.queue_tip_reorganize()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_reorganize()}
+      </button>
+      <button
+        type="button"
+        disabled={!canReclass || busyIds[it.id]}
+        onclick={() => {
+          const target = it;
+          openActionMenuId = null;
+          if (target.status === 'moved') {
+            confirmReclassifyItem = target;
+          } else {
+            void runAction(target, 'reclassify');
+          }
+        }}
+        data-tooltip={m.queue_tip_reclassify()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_reclassify()}
+      </button>
+      <button
+        type="button"
+        disabled={!canPlexmatch || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; void openPlexmatchModal(target); }}
+        data-tooltip={m.plexmatch_btn_tip()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.plexmatch_btn()}
+      </button>
+      <button
+        type="button"
+        disabled={!canRestore || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; confirmRestoreNameItem = target; }}
+        data-tooltip={m.queue_tip_restore_original_name()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_restore_original_name()}
+      </button>
+      <button
+        type="button"
+        disabled={!canUndo || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; confirmUndoItem = target; }}
+        data-tooltip={m.queue_tip_undo()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_undo()}
+      </button>
+      <button
+        type="button"
+        disabled={!canIgnore || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; void runAction(target, 'ignore'); }}
+        data-tooltip={m.queue_tip_ignore()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_ignore()}
+      </button>
+      <div class="my-1 border-t border-line-subtle"></div>
+      <button
+        type="button"
+        disabled={busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; confirmSingleDelete = target; }}
+        data-tooltip={m.queue_tip_remove_record()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-danger-ink transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_remove_from_list()}
+      </button>
+      <button
+        type="button"
+        disabled={!canDeleteDisk || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; confirmDeleteFromDisk = target; }}
+        data-tooltip={m.queue_tip_remove_from_disk()}
+        class="flex w-full items-center px-3 py-1.5 text-left text-danger-ink transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {m.action_remove_from_disk()}
+      </button>
+    </div>
+  {/if}
+</DropdownMenu>
+
+<Modal
+  open={confirmDeleteFromDisk !== null}
+  title={m.queue_delete_disk_title()}
+  maxWidth="max-w-sm"
+  onclose={() => {
+    if (confirmDeleteFromDisk && !busyIds[confirmDeleteFromDisk.id]) confirmDeleteFromDisk = null;
+  }}
+>
+  {#if confirmDeleteFromDisk}
+    <div class="space-y-2 text-xs leading-relaxed text-ink-secondary">
+      <p class="break-words">{m.queue_delete_disk_desc({ name: confirmDeleteFromDisk.name })}</p>
+      {#if confirmDeleteFromDisk.dst_path}
+        <div class="break-all rounded-md border border-danger-ink/20 bg-danger-soft/50 px-2.5 py-1.5 font-mono text-[11px] text-danger-ink">
+          {confirmDeleteFromDisk.dst_path}
+        </div>
+      {/if}
+    </div>
+  {/if}
+  {#snippet actions()}
+    <Button
+      variant="secondary"
+      disabled={Boolean(confirmDeleteFromDisk && busyIds[confirmDeleteFromDisk.id])}
+      onclick={() => { confirmDeleteFromDisk = null; }}
+    >
+      {m.btn_cancel()}
+    </Button>
+    <Button
+      variant="danger"
+      disabled={Boolean(confirmDeleteFromDisk && busyIds[confirmDeleteFromDisk.id])}
+      onclick={async () => {
+        if (!confirmDeleteFromDisk) return;
+        const target = confirmDeleteFromDisk;
+        confirmDeleteFromDisk = null;
+        await removeSingleRecord(target, true);
+      }}
+    >
+      {m.action_remove_from_disk()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={confirmReclassifyItem !== null}
+  title={m.queue_reclassify_confirm_title()}
+  maxWidth="max-w-sm"
+  onclose={() => {
+    if (confirmReclassifyItem && !busyIds[confirmReclassifyItem.id]) confirmReclassifyItem = null;
+  }}
+>
+  {#if confirmReclassifyItem}
+    <p class="text-xs leading-relaxed text-ink-secondary break-words">
+      {m.queue_reclassify_confirm_desc({ name: confirmReclassifyItem.name })}
+    </p>
+  {/if}
+  {#snippet actions()}
+    <Button
+      variant="secondary"
+      disabled={Boolean(confirmReclassifyItem && busyIds[confirmReclassifyItem.id])}
+      onclick={() => { confirmReclassifyItem = null; }}
+    >
+      {m.btn_cancel()}
+    </Button>
+    <Button
+      variant="primary"
+      disabled={Boolean(confirmReclassifyItem && busyIds[confirmReclassifyItem.id])}
+      onclick={async () => {
+        if (!confirmReclassifyItem) return;
+        const target = confirmReclassifyItem;
+        confirmReclassifyItem = null;
+        await runAction(target, 'reclassify');
+      }}
+    >
+      {m.action_reclassify()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={confirmBulkReclassify}
+  title={m.bulk_reclassify_title({ count: classifiableSelected.length })}
+  onclose={() => { if (!bulkBusy) confirmBulkReclassify = false; }}
+>
+  <p>{m.bulk_reclassify_desc({ movedCount: movedClassifiableSelected.length })}</p>
+  {#snippet actions()}
+    <Button variant="secondary" disabled={bulkBusy} onclick={() => { confirmBulkReclassify = false; }}>
+      {m.btn_cancel()}
+    </Button>
+    <Button variant="primary" disabled={bulkBusy} onclick={() => runBulkAction('reclassify')}>
+      {bulkBusy ? m.bulk_processing() : m.action_reclassify()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={confirmRestoreNameItem !== null}
+  title={m.queue_restore_name_title()}
+  maxWidth="max-w-sm"
+  onclose={() => {
+    if (confirmRestoreNameItem && !busyIds[confirmRestoreNameItem.id]) confirmRestoreNameItem = null;
+  }}
+>
+  {#if confirmRestoreNameItem}
+    <p class="text-xs leading-relaxed text-ink-secondary break-words">
+      {m.queue_restore_name_desc({
+        current: currentFolderBasename(confirmRestoreNameItem),
+        original: confirmRestoreNameItem.original_name || confirmRestoreNameItem.name,
+      })}
+    </p>
+  {/if}
+  {#snippet actions()}
+    <Button
+      variant="secondary"
+      disabled={Boolean(confirmRestoreNameItem && busyIds[confirmRestoreNameItem.id])}
+      onclick={() => { confirmRestoreNameItem = null; }}
+    >
+      {m.btn_cancel()}
+    </Button>
+    <Button
+      variant="primary"
+      disabled={Boolean(confirmRestoreNameItem && busyIds[confirmRestoreNameItem.id])}
+      onclick={async () => {
+        if (!confirmRestoreNameItem) return;
+        const target = confirmRestoreNameItem;
+        confirmRestoreNameItem = null;
+        await runAction(target, 'restore_original_name');
+      }}
+    >
+      {m.action_restore_original_name()}
     </Button>
   {/snippet}
 </Modal>

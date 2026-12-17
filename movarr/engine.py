@@ -848,6 +848,8 @@ class MovarrEngine:
                 return await self.relocate_moved_item(rec, category_id)
             if action == "undo":
                 return await self.undo_moved_item(rec)
+            if action == "restore_original_name":
+                return await self.restore_original_name(rec)
             if action == "reorganize":
                 target_cat = (
                     self.settings.get_category(category_id)
@@ -1402,6 +1404,56 @@ class MovarrEngine:
             except Exception as exc:
                 log.exception("Undo failed for %s", name)
                 return False, str(exc)
+
+    async def restore_original_name(self, rec: dict[str, Any]) -> tuple[bool, str]:
+        """Rename a moved folder back to its recorded original_name from .movarr.json."""
+        rec_id = str(rec.get("id") or "").strip()
+        dst_raw = str(rec.get("dst_path") or "").strip()
+        if not dst_raw:
+            return False, "Missing destination path"
+        current_path = Path(dst_raw)
+        if not current_path.is_dir() or current_path.is_symlink():
+            return False, "Target is not an accessible directory"
+        try:
+            cur_rel = current_path.relative_to(self.cfg.media_dir)
+        except ValueError:
+            return False, "Destination path is outside MEDIA_DIR"
+
+        meta = read_meta(current_path) or {}
+        sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
+        if len(sources) != 1 or not isinstance(sources[0], dict):
+            return False, "Original folder name is not uniquely recorded in .movarr.json"
+        src_entry = sources[0]
+        if src_entry.get("is_file") or src_entry.get("wrapped_folder"):
+            return False, "Cannot restore folder name on wrapped file or series folder"
+        orig_name = get_source_original_name(src_entry)
+        if not orig_name or "/" in orig_name or "\\" in orig_name or orig_name in (".", ".."):
+            return False, "Invalid original_name recorded in .movarr.json"
+        if current_path.name == orig_name:
+            return False, "Folder already has its original name"
+
+        target_path = current_path.parent / orig_name
+        if target_path.exists() or target_path.is_symlink():
+            return False, f"Target folder already exists: {orig_name}"
+
+        old_name = current_path.name
+        async with self._move_lock:
+            try:
+                await move_media_relative(self.cfg, cur_rel, cur_rel.parent, target_name=orig_name)
+                if rec_id:
+                    self.state.update_by_id(rec_id, dst_path=str(target_path))
+            except Exception as exc:
+                return False, f"Restore original name failed: {exc}"
+
+        if self.http_session is not None and self.settings.integration_enabled("plex"):
+            try:
+                rel_parent = target_path.parent.relative_to(self.cfg.media_dir).as_posix()
+                await refresh_plex_path(self.cfg, self.http_session, rel_parent)
+            except Exception as exc:
+                log.warning("Plex refresh after restore_original_name failed: %s", exc)
+
+        log.info("Restored original folder name: '%s' -> '%s'", old_name, orig_name)
+        return True, f"Restored folder name: '{old_name}' -> '{orig_name}'"
 
     async def reclassify_item(self, rec: dict[str, Any]) -> tuple[bool, str]:
         """Re-run classification on a single Queue or History item and refresh its metadata/location."""

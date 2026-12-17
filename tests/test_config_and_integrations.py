@@ -742,6 +742,126 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertIsNotNone(removed)
             self.assertEqual(remaining, 0)
 
+    def test_restore_original_name_action(self) -> None:
+        from movarr.core.media_meta import record_folder_source
+        from movarr.engine import MovarrEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            cfg.move_backend = "local"
+            st = SettingsStore(cfg.settings_file)
+            state = StateStore(cfg.db_file)
+            eng = MovarrEngine(cfg, st, state)
+
+            # Create a moved folder renamed to Title Folder with original_name in .movarr.json
+            cat_dir = cfg.media_dir / "Animations" / "Japan"
+            cat_dir.mkdir(parents=True)
+            renamed_dir = cat_dir / "Kemono Friends (2017)"
+            renamed_dir.mkdir()
+            (renamed_dir / "ep01.mkv").write_bytes(b"video")
+            orig_name = "[Beatrice-Raws] Kemono Friends [BDRip]"
+            record_folder_source(
+                renamed_dir,
+                source_name=orig_name,
+                is_file=False,
+                move_backend="local",
+                title="Kemono Friends",
+                year=2017,
+                tmdb_id=69288,
+            )
+            state.set(orig_name, status="moved", category="Animations/Japan", dst_path=str(renamed_dir))
+            rec = state.get_moved(orig_name)
+            assert rec is not None
+
+            ok, msg = asyncio.run(eng.restore_original_name(rec))
+            self.assertTrue(ok, msg)
+            restored_dir = cat_dir / orig_name
+            self.assertTrue(restored_dir.is_dir())
+            self.assertFalse(renamed_dir.exists())
+            self.assertTrue((restored_dir / "ep01.mkv").is_file())
+            updated_rec = state.get_by_id(rec["id"])
+            assert updated_rec is not None
+            self.assertEqual(updated_rec["dst_path"], str(restored_dir))
+
+            # Calling again when already at original name must safely refuse
+            ok2, _ = asyncio.run(eng.restore_original_name(updated_rec))
+            self.assertFalse(ok2)
+
+    def test_remove_item_from_disk_full_cleanup_and_guards(self) -> None:
+        from movarr.core.media_meta import record_folder_source
+        from movarr.web.server import remove_item_from_disk
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            st = SettingsStore(cfg.settings_file)
+            state = StateStore(cfg.db_file)
+
+            # Case 1: Wrapped single file + sidecar -> removes file, sidecar, empty wrapper dir, and DB record
+            movies_dir = cfg.media_dir / "Movies"
+            wrapper = movies_dir / "Matrix (1999)"
+            wrapper.mkdir(parents=True)
+            vid = wrapper / "Matrix.mkv"
+            sub = wrapper / "Matrix.srt"
+            vid.write_bytes(b"movie")
+            sub.write_text("sub", encoding="utf-8")
+            record_folder_source(
+                wrapper,
+                source_name="Matrix.mkv",
+                is_file=True,
+                move_backend="local",
+                sidecars=["Matrix.srt"],
+                title="Matrix",
+                year=1999,
+            )
+            state.set("Matrix.mkv", status="moved", category="Movies", dst_path=str(vid))
+            rec = state.get_moved("Matrix.mkv")
+            assert rec is not None
+
+            ok, detail, plex_rel = asyncio.run(remove_item_from_disk(cfg, st, state, None, rec["id"]))
+            self.assertTrue(ok, detail)
+            self.assertFalse(vid.exists())
+            self.assertFalse(sub.exists())
+            self.assertFalse(wrapper.exists())
+            self.assertTrue(movies_dir.is_dir())
+            self.assertIsNone(state.get_by_id(rec["id"]))
+            self.assertEqual(plex_rel, "Movies")
+
+            # Case 2: Pending item in Inbox -> removes file from Inbox and closes Discord prompt
+            cfg.torrent_dir.mkdir(parents=True, exist_ok=True)
+            inbox_file = cfg.torrent_dir / "Pending.Show.mkv"
+            inbox_file.write_bytes(b"data")
+            state.set("Pending.Show.mkv", status="pending", message_id=98765)
+            p_rec = state.get_active("Pending.Show.mkv")
+            assert p_rec is not None
+
+            closed_prompts: list[tuple[int, str]] = []
+
+            class _FakeDiscord:
+                async def edit_prompt(self, msg_id: int, text: str) -> None:
+                    closed_prompts.append((msg_id, text))
+
+            class _FakeHub:
+                discord = _FakeDiscord()
+
+            ok_p, detail_p, _ = asyncio.run(
+                remove_item_from_disk(cfg, st, state, _FakeHub(), p_rec["id"])  # type: ignore[arg-type]
+            )
+            self.assertTrue(ok_p, detail_p)
+            self.assertFalse(inbox_file.exists())
+            self.assertIsNone(state.get_by_id(p_rec["id"]))
+            self.assertEqual(len(closed_prompts), 1)
+            self.assertEqual(closed_prompts[0][0], 98765)
+
+            # Case 3: Safety guard refuses deleting outside MEDIA_DIR
+            outside = Path(td) / "outside_secret.mkv"
+            outside.write_bytes(b"keep")
+            state.set("outside_secret.mkv", status="moved", category="Movies", dst_path=str(outside))
+            bad_rec = state.get_moved("outside_secret.mkv")
+            assert bad_rec is not None
+            ok_bad, _, _ = asyncio.run(remove_item_from_disk(cfg, st, state, None, bad_rec["id"]))
+            self.assertFalse(ok_bad)
+            self.assertTrue(outside.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
