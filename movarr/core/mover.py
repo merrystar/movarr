@@ -423,6 +423,7 @@ async def move_item_detailed(
                 except Exception as exc:
                     log.warning("Failed to move sidecar subtitle %s: %s", sub.name, exc)
 
+        invalidate_meta_cache()
         return MoveResult(
             rel_dir=rel_dir,
             dest_name=final_folder_name,
@@ -438,6 +439,7 @@ async def move_item_detailed(
         )
         r_src, r_dir, r_dst = _remote_paths(name, rel_dir, final_folder_name)
         await _move_paths(cfg, r_src, r_dir, r_dst, local_src, base_dst_dir, target_name=final_folder_name)
+        invalidate_meta_cache()
         return MoveResult(
             rel_dir=rel_dir,
             dest_name=final_folder_name,
@@ -464,6 +466,7 @@ async def move_item_detailed(
             except Exception as exc:
                 log.warning("Failed to move sidecar subtitle %s: %s", sub.name, exc)
 
+    invalidate_meta_cache()
     return MoveResult(
         rel_dir=rel_dir,
         dest_name=final_name,

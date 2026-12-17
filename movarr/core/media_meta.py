@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import os
+import stat as stat_mod
 import threading
 import time
 from pathlib import Path
@@ -15,19 +16,58 @@ log = logging.getLogger("movarr")
 
 MOVARR_META_FILENAME = ".movarr.json"
 META_CACHE_TTL_SEC = 60.0
+MEDIA_EXISTENCE_CACHE_TTL_SEC = 30.0
 
 _UNSET: Any = object()
 _META_CACHE_LOCK = threading.RLock()
 _META_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_MEDIA_EXISTENCE_CACHE: dict[str, tuple[float, bool, bool]] = {}
 
 
 def invalidate_meta_cache(directory: Path | None = None) -> None:
-    """Invalidate cached .movarr.json entries for one directory or the entire cache."""
+    """Invalidate cached .movarr.json and media existence entries for one directory or the entire cache."""
     with _META_CACHE_LOCK:
         if directory is None:
             _META_CACHE.clear()
+            _MEDIA_EXISTENCE_CACHE.clear()
         else:
-            _META_CACHE.pop(str(directory), None)
+            key = str(directory)
+            _META_CACHE.pop(key, None)
+            prefix = key.rstrip("/\\") + os.sep
+            stale_keys = [k for k in _MEDIA_EXISTENCE_CACHE if k == key or k.startswith(prefix)]
+            for k in stale_keys:
+                _MEDIA_EXISTENCE_CACHE.pop(k, None)
+
+
+def probe_media_path(dst_raw: str) -> tuple[bool, bool]:
+    """Return (exists_or_symlink, is_dir) for a media destination path with an in-memory TTL cache."""
+    if not dst_raw:
+        return False, False
+    now = time.monotonic()
+    with _META_CACHE_LOCK:
+        cached = _MEDIA_EXISTENCE_CACHE.get(dst_raw)
+        if cached is not None and (now - cached[0]) < MEDIA_EXISTENCE_CACHE_TTL_SEC:
+            return cached[1], cached[2]
+
+    exists_in_media = False
+    is_dir = False
+    try:
+        st_l = os.lstat(dst_raw)
+        exists_in_media = True
+        if stat_mod.S_ISLNK(st_l.st_mode):
+            try:
+                is_dir = stat_mod.S_ISDIR(os.stat(dst_raw).st_mode)
+            except OSError:
+                is_dir = False
+        else:
+            is_dir = stat_mod.S_ISDIR(st_l.st_mode)
+    except OSError:
+        exists_in_media = False
+        is_dir = False
+
+    with _META_CACHE_LOCK:
+        _MEDIA_EXISTENCE_CACHE[dst_raw] = (now, exists_in_media, is_dir)
+    return exists_in_media, is_dir
 
 
 def normalize_origin_country(

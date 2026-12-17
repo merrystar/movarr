@@ -13,9 +13,7 @@ import logging
 import os
 import platform
 import sqlite3
-import stat as stat_mod
 import sys
-import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -90,6 +88,7 @@ from ..core.media_meta import (
     invalidate_meta_cache,
     is_meta_incomplete,
     is_meta_unmatched,
+    probe_media_path,
     read_meta,
     resolve_moved_item_category,
 )
@@ -207,51 +206,7 @@ _PUBLIC_API_PATHS = {
 }
 
 
-MEDIA_EXISTENCE_CACHE_TTL_SEC = 30.0
 GENRES_CACHE_TTL_SEC = 21600.0
-
-_MEDIA_EXISTENCE_LOCK = threading.RLock()
-_MEDIA_EXISTENCE_CACHE: dict[str, tuple[float, bool, bool]] = {}
-
-
-def invalidate_media_existence_cache(path_str: str | None = None) -> None:
-    """Invalidate cached media path existence/is_dir probes for one path or all paths."""
-    with _MEDIA_EXISTENCE_LOCK:
-        if path_str is None:
-            _MEDIA_EXISTENCE_CACHE.clear()
-        else:
-            _MEDIA_EXISTENCE_CACHE.pop(path_str, None)
-
-
-def _probe_media_path(dst_raw: str) -> tuple[bool, bool]:
-    """Return (exists_or_symlink, is_dir) for a media destination path with an in-memory TTL cache."""
-    if not dst_raw:
-        return False, False
-    now = time.monotonic()
-    with _MEDIA_EXISTENCE_LOCK:
-        cached = _MEDIA_EXISTENCE_CACHE.get(dst_raw)
-        if cached is not None and (now - cached[0]) < MEDIA_EXISTENCE_CACHE_TTL_SEC:
-            return cached[1], cached[2]
-
-    exists_in_media = False
-    is_dir = False
-    try:
-        st_l = os.lstat(dst_raw)
-        exists_in_media = True
-        if stat_mod.S_ISLNK(st_l.st_mode):
-            try:
-                is_dir = stat_mod.S_ISDIR(os.stat(dst_raw).st_mode)
-            except OSError:
-                is_dir = False
-        else:
-            is_dir = stat_mod.S_ISDIR(st_l.st_mode)
-    except OSError:
-        exists_in_media = False
-        is_dir = False
-
-    with _MEDIA_EXISTENCE_LOCK:
-        _MEDIA_EXISTENCE_CACHE[dst_raw] = (now, exists_in_media, is_dir)
-    return exists_in_media, is_dir
 
 
 async def remove_item_record(
@@ -276,7 +231,7 @@ async def remove_item_record(
     if deleted:
         dst_raw = str(rec.get("dst_path") or "").strip()
         if dst_raw:
-            invalidate_media_existence_cache(dst_raw)
+            invalidate_meta_cache(Path(dst_raw))
     return deleted
 
 
@@ -1031,7 +986,7 @@ def create_fastapi_app(
                 suggested_cat = settings.get_category(suggested_raw) if suggested_raw else None
                 exists_in_torrent = bool(real_name and real_name in torrent_names)
                 dst_raw = str(rec.get("dst_path") or "").strip()
-                exists_in_media, is_dir = _probe_media_path(dst_raw) if dst_raw else (False, False)
+                exists_in_media, is_dir = probe_media_path(dst_raw) if dst_raw else (False, False)
                 needs_reorganize = False
                 reorg_cat_id = ""
                 incomplete_meta = False
@@ -1119,8 +1074,6 @@ def create_fastapi_app(
         ok, detail = await item_action_handler(item_id.strip(), body.action.strip().lower(), body.category_id.strip())
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
-        invalidate_media_existence_cache()
-        invalidate_meta_cache()
         if on_download_added:
             on_download_added()
         return {"ok": True, "detail": detail}
@@ -1195,8 +1148,6 @@ def create_fastapi_app(
                 failed += 1
             results.append({"id": iid, "ok": ok, "detail": detail})
 
-        invalidate_media_existence_cache()
-        invalidate_meta_cache()
         return {
             "ok": True,
             "succeeded": succeeded,
