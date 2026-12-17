@@ -497,6 +497,103 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertFalse(auth.verify_action_token(first_hdr, "abc12345", "move", "c0000001"))
             self.assertFalse(auth.verify_action_token(ign_hdr, "abc12345", "ignore", ""))
 
+    def test_numeric_settings_clamping_and_extreme_values(self) -> None:
+        from movarr.core.config import (
+            AI_MAX_RETRIES_DEFAULT,
+            AI_MAX_RETRIES_MAX,
+            AI_REQUEST_DELAY_DEFAULT,
+            AI_REQUEST_DELAY_MAX,
+            AI_RETRY_DELAY_DEFAULT,
+            AI_RETRY_DELAY_MAX,
+            CONFIDENCE_DEFAULT,
+            SCAN_INTERVAL_DEFAULT,
+            SCAN_INTERVAL_MAX,
+            SCAN_INTERVAL_MIN,
+            STABLE_SCANS_DEFAULT,
+            STABLE_SCANS_MAX,
+            SettingsStore,
+        )
+
+        hundred_nines_str = "9" * 100
+        hundred_nines_int = int(hundred_nines_str)
+        hundred_nines_float = float(hundred_nines_str)
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            st = SettingsStore(cfg.settings_file)
+
+            # Case 1: 100-digit 99999...99999 (int, float, and string forms) + 1e+195
+            for extreme in (hundred_nines_int, hundred_nines_float, hundred_nines_str, 1e195):
+                payload = json.loads(json.dumps(st.data))
+                payload["general"]["scan_interval_sec"] = extreme
+                payload["general"]["stable_scans_required"] = extreme
+                payload["general"]["tmdb_auto_confidence"] = extreme
+                payload["general"]["imdb_auto_confidence"] = extreme
+                payload["ai"]["auto_confidence"] = extreme
+                payload["ai"]["request_delay_sec"] = extreme
+                payload["ai"]["retry_delay_sec"] = extreme
+                payload["ai"]["max_retries"] = extreme
+                updated = st.update(payload)
+
+                self.assertEqual(updated["general"]["scan_interval_sec"], SCAN_INTERVAL_MAX)
+                self.assertEqual(updated["general"]["stable_scans_required"], STABLE_SCANS_MAX)
+                self.assertEqual(updated["general"]["tmdb_auto_confidence"], 1.0)
+                self.assertEqual(updated["general"]["imdb_auto_confidence"], 1.0)
+                self.assertEqual(updated["ai"]["auto_confidence"], 1.0)
+                self.assertEqual(updated["ai"]["request_delay_sec"], AI_REQUEST_DELAY_MAX)
+                self.assertEqual(updated["ai"]["retry_delay_sec"], AI_RETRY_DELAY_MAX)
+                self.assertEqual(updated["ai"]["max_retries"], AI_MAX_RETRIES_MAX)
+
+                self.assertEqual(st.scan_interval_sec, SCAN_INTERVAL_MAX)
+                self.assertEqual(st.stable_scans_required, STABLE_SCANS_MAX)
+                self.assertEqual(st.tmdb_auto_confidence, 1.0)
+                self.assertEqual(st.imdb_auto_confidence, 1.0)
+                self.assertEqual(st.ai_auto_confidence, 1.0)
+                self.assertEqual(st.ai_request_delay_sec, AI_REQUEST_DELAY_MAX)
+                self.assertEqual(st.ai_retry_delay_sec, AI_RETRY_DELAY_MAX)
+                self.assertEqual(st.ai_max_retries, AI_MAX_RETRIES_MAX)
+
+            # Case 2: Negative values clamp to lower bounds
+            payload = json.loads(json.dumps(st.data))
+            payload["general"]["scan_interval_sec"] = -100
+            payload["general"]["stable_scans_required"] = -5
+            payload["general"]["tmdb_auto_confidence"] = -0.5
+            payload["general"]["imdb_auto_confidence"] = -999
+            payload["ai"]["auto_confidence"] = -1.0
+            payload["ai"]["request_delay_sec"] = -2.5
+            payload["ai"]["retry_delay_sec"] = -10.0
+            payload["ai"]["max_retries"] = -3
+            st.update(payload)
+            self.assertEqual(st.scan_interval_sec, SCAN_INTERVAL_MIN)
+            self.assertEqual(st.stable_scans_required, 0)
+            self.assertEqual(st.tmdb_auto_confidence, 0.0)
+            self.assertEqual(st.imdb_auto_confidence, 0.0)
+            self.assertEqual(st.ai_auto_confidence, 0.0)
+            self.assertEqual(st.ai_request_delay_sec, 0.0)
+            self.assertEqual(st.ai_retry_delay_sec, 0.0)
+            self.assertEqual(st.ai_max_retries, 0)
+
+            # Case 3: None, booleans, non-numeric strings, NaN, and Infinity fall back to defaults
+            for invalid in (None, True, False, "", "abc", float("inf"), float("-inf"), float("nan")):
+                payload = json.loads(json.dumps(st.data))
+                payload["general"]["scan_interval_sec"] = invalid
+                payload["general"]["stable_scans_required"] = invalid
+                payload["general"]["tmdb_auto_confidence"] = invalid
+                payload["general"]["imdb_auto_confidence"] = invalid
+                payload["ai"]["auto_confidence"] = invalid
+                payload["ai"]["request_delay_sec"] = invalid
+                payload["ai"]["retry_delay_sec"] = invalid
+                payload["ai"]["max_retries"] = invalid
+                st.update(payload)
+                self.assertEqual(st.scan_interval_sec, SCAN_INTERVAL_DEFAULT)
+                self.assertEqual(st.stable_scans_required, STABLE_SCANS_DEFAULT)
+                self.assertEqual(st.tmdb_auto_confidence, CONFIDENCE_DEFAULT)
+                self.assertEqual(st.imdb_auto_confidence, CONFIDENCE_DEFAULT)
+                self.assertEqual(st.ai_auto_confidence, CONFIDENCE_DEFAULT)
+                self.assertEqual(st.ai_request_delay_sec, AI_REQUEST_DELAY_DEFAULT)
+                self.assertEqual(st.ai_retry_delay_sec, AI_RETRY_DELAY_DEFAULT)
+                self.assertEqual(st.ai_max_retries, AI_MAX_RETRIES_DEFAULT)
+
 
 if __name__ == "__main__":
     unittest.main()

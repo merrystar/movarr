@@ -2123,7 +2123,7 @@
         <div class="flex flex-col gap-1">
           <span class="text-xs font-medium text-ink-secondary">{m.general_scan_interval()}</span>
           <span class="text-[11px] text-ink-muted">{m.general_scan_interval_desc()}</span>
-          <input type="number" min="10" bind:value={settings.general.scan_interval_sec} class="field-input" />
+          <input type="number" min="10" max="86400" bind:value={settings.general.scan_interval_sec} class="field-input" />
         </div>
 
         <div class="flex flex-col gap-1">
@@ -2131,7 +2131,7 @@
           <span class="text-[11px] text-ink-muted">
             {m.general_stable_scans_desc()}
           </span>
-          <input type="number" min="0" bind:value={settings.general.stable_scans_required} class="field-input" />
+          <input type="number" min="0" max="60" bind:value={settings.general.stable_scans_required} class="field-input" />
         </div>
 
         <div class="flex flex-col gap-1">
@@ -2656,13 +2656,13 @@
               <div class="flex flex-col gap-1">
                 <span class="text-xs font-medium text-ink-secondary">{m.classifiers_ai_delay()}</span>
                 <span class="text-[11px] text-ink-muted">{m.classifiers_ai_delay_desc()}</span>
-                <input type="number" step="0.1" min="0" bind:value={settings.ai.request_delay_sec} class="field-input" />
+                <input type="number" step="0.1" min="0" max="60" bind:value={settings.ai.request_delay_sec} class="field-input" />
               </div>
 
               <div class="flex flex-col gap-1">
                 <span class="text-xs font-medium text-ink-secondary">{m.classifiers_ai_retry_delay()}</span>
                 <span class="text-[11px] text-ink-muted">{m.classifiers_ai_retry_delay_desc()}</span>
-                <input type="number" step="0.5" min="0" bind:value={settings.ai.retry_delay_sec} class="field-input" />
+                <input type="number" step="0.5" min="0" max="300" bind:value={settings.ai.retry_delay_sec} class="field-input" />
               </div>
 
               <div class="flex flex-col gap-1">

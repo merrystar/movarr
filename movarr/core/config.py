@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -29,6 +30,69 @@ DEFAULT_VIDEO_EXTENSIONS = [
     ".mpg", ".mpeg", ".vob", ".flv", ".f4v", ".ogm", ".ogv", ".mts", ".asf", ".rm", ".rmvb",
 ]
 DEFAULT_SUBTITLE_EXTENSIONS = [".srt", ".smi", ".ass", ".ssa", ".sub", ".idx", ".vtt"]
+
+# Numeric setting bounds (shared by _merge_defaults and property getters)
+SCAN_INTERVAL_MIN = 10
+SCAN_INTERVAL_MAX = 86400
+SCAN_INTERVAL_DEFAULT = 60
+
+STABLE_SCANS_MIN = 0
+STABLE_SCANS_MAX = 60
+STABLE_SCANS_DEFAULT = 2
+
+CONFIDENCE_MIN = 0.0
+CONFIDENCE_MAX = 1.0
+CONFIDENCE_DEFAULT = 0.80
+
+AI_REQUEST_DELAY_MIN = 0.0
+AI_REQUEST_DELAY_MAX = 60.0
+AI_REQUEST_DELAY_DEFAULT = 0.5
+
+AI_RETRY_DELAY_MIN = 0.0
+AI_RETRY_DELAY_MAX = 300.0
+AI_RETRY_DELAY_DEFAULT = 3.0
+
+AI_MAX_RETRIES_MIN = 0
+AI_MAX_RETRIES_MAX = 10
+AI_MAX_RETRIES_DEFAULT = 2
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    """Safely parse and clamp an integer setting; fall back to default for non-finite/invalid values."""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, int):
+        return max(lo, min(hi, val))
+    try:
+        f = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(f):
+        return default
+    if f >= hi:
+        return hi
+    if f <= lo:
+        return lo
+    return int(f)
+
+
+def _clamp_float(val: Any, default: float, lo: float, hi: float) -> float:
+    """Safely parse and clamp a float setting; fall back to default for non-finite/invalid values."""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, int):
+        if val >= hi:
+            return float(hi)
+        if val <= lo:
+            return float(lo)
+        return float(val)
+    try:
+        f = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return max(lo, min(hi, f))
 
 
 def generate_category_id() -> str:
@@ -706,8 +770,41 @@ class SettingsStore:
             and "gemini_auto_confidence" in raw["general"]
             and not (isinstance(raw.get("ai"), dict) and "auto_confidence" in raw["ai"])
         ):
-            merged["ai"]["auto_confidence"] = float(raw["general"]["gemini_auto_confidence"])
+            merged["ai"]["auto_confidence"] = _clamp_float(
+                raw["general"]["gemini_auto_confidence"],
+                CONFIDENCE_DEFAULT,
+                CONFIDENCE_MIN,
+                CONFIDENCE_MAX,
+            )
         merged["general"].pop("gemini_auto_confidence", None)
+
+        # Normalize and clamp numeric settings on load/save
+        gen = merged["general"]
+        gen["scan_interval_sec"] = _clamp_int(
+            gen.get("scan_interval_sec"), SCAN_INTERVAL_DEFAULT, SCAN_INTERVAL_MIN, SCAN_INTERVAL_MAX
+        )
+        gen["stable_scans_required"] = _clamp_int(
+            gen.get("stable_scans_required"), STABLE_SCANS_DEFAULT, STABLE_SCANS_MIN, STABLE_SCANS_MAX
+        )
+        gen["tmdb_auto_confidence"] = _clamp_float(
+            gen.get("tmdb_auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
+        gen["imdb_auto_confidence"] = _clamp_float(
+            gen.get("imdb_auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
+        ai_sec = merged["ai"]
+        ai_sec["auto_confidence"] = _clamp_float(
+            ai_sec.get("auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
+        ai_sec["request_delay_sec"] = _clamp_float(
+            ai_sec.get("request_delay_sec"), AI_REQUEST_DELAY_DEFAULT, AI_REQUEST_DELAY_MIN, AI_REQUEST_DELAY_MAX
+        )
+        ai_sec["retry_delay_sec"] = _clamp_float(
+            ai_sec.get("retry_delay_sec"), AI_RETRY_DELAY_DEFAULT, AI_RETRY_DELAY_MIN, AI_RETRY_DELAY_MAX
+        )
+        ai_sec["max_retries"] = _clamp_int(
+            ai_sec.get("max_retries"), AI_MAX_RETRIES_DEFAULT, AI_MAX_RETRIES_MIN, AI_MAX_RETRIES_MAX
+        )
 
         # Migrate legacy single ai.provider -> ai.providers list
         raw_ai = raw.get("ai") if isinstance(raw.get("ai"), dict) else {}
@@ -1031,11 +1128,15 @@ class SettingsStore:
 
     @property
     def tmdb_auto_confidence(self) -> float:
-        return float(self.data["general"].get("tmdb_auto_confidence", 0.80))
+        return _clamp_float(
+            self.data["general"].get("tmdb_auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
 
     @property
     def imdb_auto_confidence(self) -> float:
-        return float(self.data["general"].get("imdb_auto_confidence", 0.80))
+        return _clamp_float(
+            self.data["general"].get("imdb_auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
 
     @property
     def metadata_provider_order(self) -> Literal["tmdb_first", "imdb_first"]:
@@ -1077,19 +1178,27 @@ class SettingsStore:
 
     @property
     def ai_request_delay_sec(self) -> float:
-        return max(0.0, float(self.data["ai"].get("request_delay_sec", 0.5)))
+        return _clamp_float(
+            self.data["ai"].get("request_delay_sec"), AI_REQUEST_DELAY_DEFAULT, AI_REQUEST_DELAY_MIN, AI_REQUEST_DELAY_MAX
+        )
 
     @property
     def ai_retry_delay_sec(self) -> float:
-        return max(0.0, float(self.data["ai"].get("retry_delay_sec", 3.0)))
+        return _clamp_float(
+            self.data["ai"].get("retry_delay_sec"), AI_RETRY_DELAY_DEFAULT, AI_RETRY_DELAY_MIN, AI_RETRY_DELAY_MAX
+        )
 
     @property
     def ai_max_retries(self) -> int:
-        return max(0, int(self.data["ai"].get("max_retries", 2)))
+        return _clamp_int(
+            self.data["ai"].get("max_retries"), AI_MAX_RETRIES_DEFAULT, AI_MAX_RETRIES_MIN, AI_MAX_RETRIES_MAX
+        )
 
     @property
     def ai_auto_confidence(self) -> float:
-        return float(self.data["ai"].get("auto_confidence", 0.80))
+        return _clamp_float(
+            self.data["ai"].get("auto_confidence"), CONFIDENCE_DEFAULT, CONFIDENCE_MIN, CONFIDENCE_MAX
+        )
 
     @property
     def gemini_auto_confidence(self) -> float:
@@ -1098,11 +1207,15 @@ class SettingsStore:
 
     @property
     def scan_interval_sec(self) -> int:
-        return max(10, int(self.data["general"].get("scan_interval_sec", 60)))
+        return _clamp_int(
+            self.data["general"].get("scan_interval_sec"), SCAN_INTERVAL_DEFAULT, SCAN_INTERVAL_MIN, SCAN_INTERVAL_MAX
+        )
 
     @property
     def stable_scans_required(self) -> int:
-        return max(0, int(self.data["general"].get("stable_scans_required", 2)))
+        return _clamp_int(
+            self.data["general"].get("stable_scans_required"), STABLE_SCANS_DEFAULT, STABLE_SCANS_MIN, STABLE_SCANS_MAX
+        )
 
     @property
     def allow_unknown_token_fallback(self) -> bool:
