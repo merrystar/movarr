@@ -1080,19 +1080,13 @@
                     {badgeLbl}
                   </span>
                   {#if it.incomplete_meta}
-                    <span class="inline-block whitespace-nowrap rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
-                      {m.badge_incomplete_meta()}
-                    </span>
+                    <Chip variant="warn" class="whitespace-nowrap">{m.badge_incomplete_meta()}</Chip>
                   {/if}
                   {#if it.unmatched_meta}
-                    <span class="inline-block whitespace-nowrap rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
-                      {m.badge_unmatched_meta()}
-                    </span>
+                    <Chip variant="neutral" class="whitespace-nowrap">{m.badge_unmatched_meta()}</Chip>
                   {/if}
                   {#if it.has_custom_plexmatch}
-                    <span class="inline-block whitespace-nowrap rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-ink">
-                      {m.badge_custom_plexmatch()}
-                    </span>
+                    <Chip variant="accent" class="whitespace-nowrap">{m.badge_custom_plexmatch()}</Chip>
                   {/if}
                 </div>
               </td>
@@ -1463,11 +1457,11 @@
                   <td class="break-all px-2.5 py-1.5 font-mono text-[11px] text-ink">{entry.rel_path}</td>
                   <td class="px-2 py-1.5">
                     {#if curSrc === 'manual'}
-                      <span class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">{m.plexmatch_src_manual()}</span>
+                      <Chip variant="accent" shape="tag">{m.plexmatch_src_manual()}</Chip>
                     {:else if curSrc === 'auto'}
-                      <span class="rounded bg-success-soft px-1.5 py-0.5 text-[10px] font-semibold text-success-ink">{m.plexmatch_src_auto()}</span>
+                      <Chip variant="success" shape="tag">{m.plexmatch_src_auto()}</Chip>
                     {:else}
-                      <span class="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn-ink">{m.plexmatch_src_unmapped()}</span>
+                      <Chip variant="warn" shape="tag">{m.plexmatch_src_unmapped()}</Chip>
                     {/if}
                   </td>
                   <td class="px-2.5 py-1.5">

@@ -395,9 +395,7 @@
                       {badgeLabel}
                     </span>
                     {#if pendingSet.has(it.name)}
-                      <span class="inline-block rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
-                        {m.downloads_state_in_queue()}
-                      </span>
+                      <Chip variant="warn">{m.downloads_state_in_queue()}</Chip>
                     {/if}
                   </div>
                 </td>
