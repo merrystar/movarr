@@ -737,6 +737,22 @@
     { value: 'only', label: 'Only Adult' },
   ];
 
+  const folderModeOptions = $derived<SelectOption[]>([
+    { value: 'keep', label: m.cat_folder_mode_keep() },
+    { value: 'rename', label: m.cat_folder_mode_rename() },
+    { value: 'wrap', label: m.cat_folder_mode_wrap() },
+  ]);
+
+  function getFolderMode(cat: CategoryRule): 'keep' | 'rename' | 'wrap' {
+    return (cat.folder_mode ?? (cat.rename_title_folder ? 'rename' : 'keep')) as 'keep' | 'rename' | 'wrap';
+  }
+
+  function folderModeDesc(mode: 'keep' | 'rename' | 'wrap'): string {
+    if (mode === 'rename') return m.cat_folder_mode_desc_rename();
+    if (mode === 'wrap') return m.cat_folder_mode_desc_wrap();
+    return m.cat_folder_mode_desc_keep();
+  }
+
   const arrTypeOptions: SelectOption[] = [
     { value: 'none', label: 'none' },
     { value: 'radarr', label: 'radarr' },
@@ -1940,23 +1956,20 @@
 
                       <div class="flex flex-col gap-1 text-xs text-ink-muted">
                         <span class="font-semibold text-ink">{m.cat_folder_mode_label()}</span>
-                        <select
-                          value={cat.folder_mode ?? (cat.rename_title_folder ? 'rename' : 'keep')}
-                          onchange={(e) => {
-                            const mode = (e.currentTarget as HTMLSelectElement).value as 'keep' | 'rename' | 'wrap';
+                        <SearchableSelect
+                          options={folderModeOptions}
+                          value={getFolderMode(cat)}
+                          searchable={false}
+                          onchange={(val) => {
+                            const mode = val as 'keep' | 'rename' | 'wrap';
                             cat.folder_mode = mode;
                             cat.rename_title_folder = Boolean(cat.wrap_single_files) || mode !== 'keep';
                             if (mode !== 'keep' && !cat.title_folder_template) {
                               cat.title_folder_template = '{title} ({year})';
                             }
                           }}
-                          class="field-select text-xs"
-                        >
-                          <option value="keep">{m.cat_folder_mode_keep()}</option>
-                          <option value="rename">{m.cat_folder_mode_rename()}</option>
-                          <option value="wrap">{m.cat_folder_mode_wrap()}</option>
-                        </select>
-                        <span class="text-[11px] text-ink-muted">{m.cat_folder_mode_desc()}</span>
+                        />
+                        <span class="text-[11px] text-ink-muted">{folderModeDesc(getFolderMode(cat))}</span>
                       </div>
 
                       {#if Boolean(cat.wrap_single_files) || (cat.folder_mode && cat.folder_mode !== 'keep')}
