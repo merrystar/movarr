@@ -150,7 +150,6 @@
     if (opt.key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta();
     if (opt.key === 'overwrite') return m.job_opt_overwrite();
     if (opt.key === 'full_sync') return m.job_opt_full_sync();
-    if (opt.key === 'prune_missing') return m.job_opt_prune_missing();
     return opt.label;
   }
 
@@ -160,7 +159,6 @@
     if (key === 'ignore_cached_meta') return m.job_opt_ignore_cached_meta_tip();
     if (key === 'overwrite') return m.job_opt_overwrite_tip();
     if (key === 'full_sync') return m.job_opt_full_sync_tip();
-    if (key === 'prune_missing') return m.job_opt_prune_missing_tip();
     return '';
   }
 

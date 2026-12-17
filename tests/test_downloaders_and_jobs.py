@@ -1010,6 +1010,47 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertFalse(any(s.get("name") == item_name for s in (meta_after_moved or {}).get("sources", [])))
             self.assertEqual(len(closed_prompts), 1)
 
+    def test_read_meta_ttl_cache_and_invalidation(self):
+        from movarr.core.media_meta import invalidate_meta_cache, read_meta, record_folder_source
+
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "Cached Movie (2024)"
+            folder.mkdir(parents=True)
+            invalidate_meta_cache()
+
+            record_folder_source(
+                folder,
+                source_name="Cached.Movie.2024.mkv",
+                is_file=False,
+                move_backend="local",
+                category_id="movies",
+                media_type="movie",
+                title="Cached Movie",
+                tmdb_id=101,
+            )
+            first = read_meta(folder)
+            self.assertIsNotNone(first)
+            self.assertEqual((first or {}).get("title"), "Cached Movie")
+
+            # Mutate returned dict must not poison the in-memory cache
+            (first or {})["title"] = "Tampered"
+            second = read_meta(folder)
+            self.assertEqual((second or {}).get("title"), "Cached Movie")
+
+            # Writing via record_folder_source invalidates cache immediately
+            record_folder_source(
+                folder,
+                source_name="Cached.Movie.2024.mkv",
+                is_file=False,
+                move_backend="local",
+                category_id="movies",
+                media_type="movie",
+                title="Updated Movie",
+                tmdb_id=202,
+            )
+            third = read_meta(folder)
+            self.assertEqual((third or {}).get("title"), "Updated Movie")
+
 
 if __name__ == "__main__":
     unittest.main()

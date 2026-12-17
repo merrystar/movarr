@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import CategoryRule, Config
-from .media_meta import MOVARR_META_FILENAME, can_merge_single_file_into_folder
+from .media_meta import MOVARR_META_FILENAME, can_merge_single_file_into_folder, invalidate_meta_cache
 from .parser import find_sidecar_subtitles, render_destination_path
 
 log = logging.getLogger("movarr")
@@ -528,6 +528,7 @@ async def move_media_relative(
             _relink_after_relocate(local_dst, old_parent)
 
         await asyncio.to_thread(_do_relocate_symlink_aware)
+        invalidate_meta_cache()
         return
 
     if cfg.move_backend == "ssh_windows":
@@ -550,6 +551,7 @@ async def move_media_relative(
         cfg.media_dir / dst_rel_dir,
         target_name=dst_name,
     )
+    invalidate_meta_cache()
 
 
 async def move_media_to_inbox(
@@ -594,6 +596,7 @@ async def move_media_to_inbox(
         local_dst_dir,
         target_name=dst_name,
     )
+    invalidate_meta_cache()
 
 
 def is_effectively_empty_dir(path: Path) -> bool:

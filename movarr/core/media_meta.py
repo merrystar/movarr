@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,20 @@ from typing import Any
 log = logging.getLogger("movarr")
 
 MOVARR_META_FILENAME = ".movarr.json"
+META_CACHE_TTL_SEC = 60.0
+
+_UNSET: Any = object()
+_META_CACHE_LOCK = threading.RLock()
+_META_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
+
+
+def invalidate_meta_cache(directory: Path | None = None) -> None:
+    """Invalidate cached .movarr.json entries for one directory or the entire cache."""
+    with _META_CACHE_LOCK:
+        if directory is None:
+            _META_CACHE.clear()
+        else:
+            _META_CACHE.pop(str(directory), None)
 
 
 def normalize_origin_country(
@@ -86,6 +102,7 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> bool:
             except OSError:
                 pass
             path.write_text(payload_text, encoding="utf-8")
+        invalidate_meta_cache(path.parent)
         return True
     except OSError as exc:
         if tmp_path.exists():
@@ -97,17 +114,29 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> bool:
         return False
 
 
-def read_meta(directory: Path) -> dict[str, Any] | None:
-    """Read .movarr.json from a directory, returning None if absent or invalid."""
+def read_meta(directory: Path, *, use_cache: bool = True) -> dict[str, Any] | None:
+    """Read .movarr.json from a directory with an in-memory TTL cache, returning None if absent or invalid."""
+    key = str(directory)
+    now = time.monotonic()
+    if use_cache:
+        with _META_CACHE_LOCK:
+            cached = _META_CACHE.get(key)
+            if cached is not None and (now - cached[0]) < META_CACHE_TTL_SEC:
+                return copy.deepcopy(cached[1]) if cached[1] is not None else None
+
     meta_path = directory / MOVARR_META_FILENAME
-    if not meta_path.is_file():
-        return None
-    try:
-        raw = json.loads(meta_path.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else None
-    except Exception as exc:
-        log.warning("Failed to read %s: %s", meta_path, exc)
-        return None
+    result: dict[str, Any] | None = None
+    if meta_path.is_file():
+        try:
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            result = raw if isinstance(raw, dict) else None
+        except Exception as exc:
+            log.warning("Failed to read %s: %s", meta_path, exc)
+            result = None
+
+    with _META_CACHE_LOCK:
+        _META_CACHE[key] = (now, copy.deepcopy(result) if result is not None else None)
+    return result
 
 
 def _media_identity_matches(
@@ -246,6 +275,7 @@ def remove_folder_source(folder: Path, source_name: str) -> tuple[dict[str, Any]
             meta_path.unlink(missing_ok=True)
         except OSError:
             pass
+        invalidate_meta_cache(folder)
     else:
         _write_json_atomic(meta_path, meta)
     return removed, len(kept)
@@ -316,6 +346,7 @@ def pop_loose_file_meta(bucket_dir: Path, filename: str) -> dict[str, Any] | Non
             meta_path.unlink(missing_ok=True)
         except OSError:
             pass
+        invalidate_meta_cache(bucket_dir)
     else:
         _write_json_atomic(meta_path, meta)
     return entry if isinstance(entry, dict) else None
@@ -349,7 +380,14 @@ def cleanup_meta_for_record(media_dir: Path, rec: dict[str, Any]) -> bool:
     return popped is not None
 
 
-def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = None) -> bool:
+def is_meta_incomplete(
+    rec: dict[str, Any],
+    media_dir: Path,
+    cat: Any | None = None,
+    *,
+    preloaded_meta: Any = _UNSET,
+    is_dir_hint: bool | None = None,
+) -> bool:
     """Return True when a moved item's .movarr.json is missing or flagged as incomplete (e.g. DB backfill)."""
     if cat is not None and (getattr(cat, "is_adult_category", False) or not getattr(getattr(cat, "tmdb_rule", None), "enabled", True)):
         return False
@@ -357,7 +395,7 @@ def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = N
     if not dst_raw:
         return False
     dst_path = Path(dst_raw)
-    if not dst_path.exists() and not dst_path.is_symlink():
+    if is_dir_hint is None and not dst_path.exists() and not dst_path.is_symlink():
         return False
     try:
         dst_path.relative_to(media_dir)
@@ -365,9 +403,12 @@ def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = N
         return False
 
     name = str(rec.get("name") or "").strip()
-    is_dir = dst_path.is_dir()
-    meta_dir = dst_path if is_dir else dst_path.parent
-    meta = read_meta(meta_dir)
+    is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
+    if preloaded_meta is _UNSET:
+        meta_dir = dst_path if is_dir else dst_path.parent
+        meta = read_meta(meta_dir)
+    else:
+        meta = preloaded_meta
     if not meta:
         return True
 
@@ -388,7 +429,14 @@ def is_meta_incomplete(rec: dict[str, Any], media_dir: Path, cat: Any | None = N
     return bool(entry.get("incomplete", False))
 
 
-def is_meta_unmatched(rec: dict[str, Any], media_dir: Path, cat: Any | None = None) -> bool:
+def is_meta_unmatched(
+    rec: dict[str, Any],
+    media_dir: Path,
+    cat: Any | None = None,
+    *,
+    preloaded_meta: Any = _UNSET,
+    is_dir_hint: bool | None = None,
+) -> bool:
     """Return True when a moved item in a metadata-enabled category has neither TMDB nor IMDb ID."""
     if cat is not None and (getattr(cat, "is_adult_category", False) or not getattr(getattr(cat, "tmdb_rule", None), "enabled", True)):
         return False
@@ -396,7 +444,7 @@ def is_meta_unmatched(rec: dict[str, Any], media_dir: Path, cat: Any | None = No
     if not dst_raw:
         return False
     dst_path = Path(dst_raw)
-    if not dst_path.exists() and not dst_path.is_symlink():
+    if is_dir_hint is None and not dst_path.exists() and not dst_path.is_symlink():
         return False
     try:
         dst_path.relative_to(media_dir)
@@ -404,9 +452,12 @@ def is_meta_unmatched(rec: dict[str, Any], media_dir: Path, cat: Any | None = No
         return False
 
     name = str(rec.get("name") or "").strip()
-    is_dir = dst_path.is_dir()
-    meta_dir = dst_path if is_dir else dst_path.parent
-    meta = read_meta(meta_dir) or {}
+    is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
+    if preloaded_meta is _UNSET:
+        meta_dir = dst_path if is_dir else dst_path.parent
+        meta = read_meta(meta_dir) or {}
+    else:
+        meta = preloaded_meta or {}
     entry: dict[str, Any] = meta
     if not is_dir:
         sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
@@ -424,13 +475,20 @@ def resolve_moved_item_category(
     rec: dict[str, Any],
     media_dir: Path,
     categories: list[Any],
+    *,
+    preloaded_meta: Any = _UNSET,
+    is_dir_hint: bool | None = None,
 ) -> Any | None:
     """Identify which CategoryRule owns a moved DB record using .movarr.json category_id or base_folder prefix."""
     dst_raw = str(rec.get("dst_path") or "").strip()
     if dst_raw:
         dst_path = Path(dst_raw)
-        meta_dir = dst_path if dst_path.is_dir() else dst_path.parent
-        meta = read_meta(meta_dir)
+        if preloaded_meta is _UNSET:
+            is_dir = dst_path.is_dir() if is_dir_hint is None else is_dir_hint
+            meta_dir = dst_path if is_dir else dst_path.parent
+            meta = read_meta(meta_dir)
+        else:
+            meta = preloaded_meta
         if meta:
             cat_id = ""
             if isinstance(meta.get("sources"), list) and meta.get("category_id"):
@@ -475,6 +533,8 @@ def compute_expected_dst(
     *,
     tmdb_language: str = "en-US",
     home_country: str = "United States",
+    preloaded_meta: Any = _UNSET,
+    is_dir_hint: bool | None = None,
 ) -> tuple[bool, Path | None]:
     """Compare a moved record's current dst_path against the category's current Destination Path & Folder Template.
 
@@ -489,12 +549,15 @@ def compute_expected_dst(
         return False, None
 
     cur_path = Path(dst_raw)
-    if not cur_path.exists() and not cur_path.is_symlink():
+    if is_dir_hint is None and not cur_path.exists() and not cur_path.is_symlink():
         return False, None
 
-    is_dir = cur_path.is_dir()
-    meta_dir = cur_path if is_dir else cur_path.parent
-    meta = read_meta(meta_dir) or {}
+    is_dir = cur_path.is_dir() if is_dir_hint is None else is_dir_hint
+    if preloaded_meta is _UNSET:
+        meta_dir = cur_path if is_dir else cur_path.parent
+        meta = read_meta(meta_dir) or {}
+    else:
+        meta = preloaded_meta or {}
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
     in_wrapped_folder = bool((not is_dir) and any(isinstance(s, dict) and s.get("name") == name for s in sources))
     loose_entry = (

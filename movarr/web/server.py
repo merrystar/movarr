@@ -13,7 +13,9 @@ import logging
 import os
 import platform
 import sqlite3
+import stat as stat_mod
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -85,8 +87,10 @@ from ..core.i18n import normalize_ui_language
 from ..core.media_meta import (
     cleanup_meta_for_record,
     compute_expected_dst,
+    invalidate_meta_cache,
     is_meta_incomplete,
     is_meta_unmatched,
+    read_meta,
     resolve_moved_item_category,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
@@ -203,6 +207,53 @@ _PUBLIC_API_PATHS = {
 }
 
 
+MEDIA_EXISTENCE_CACHE_TTL_SEC = 30.0
+GENRES_CACHE_TTL_SEC = 21600.0
+
+_MEDIA_EXISTENCE_LOCK = threading.RLock()
+_MEDIA_EXISTENCE_CACHE: dict[str, tuple[float, bool, bool]] = {}
+
+
+def invalidate_media_existence_cache(path_str: str | None = None) -> None:
+    """Invalidate cached media path existence/is_dir probes for one path or all paths."""
+    with _MEDIA_EXISTENCE_LOCK:
+        if path_str is None:
+            _MEDIA_EXISTENCE_CACHE.clear()
+        else:
+            _MEDIA_EXISTENCE_CACHE.pop(path_str, None)
+
+
+def _probe_media_path(dst_raw: str) -> tuple[bool, bool]:
+    """Return (exists_or_symlink, is_dir) for a media destination path with an in-memory TTL cache."""
+    if not dst_raw:
+        return False, False
+    now = time.monotonic()
+    with _MEDIA_EXISTENCE_LOCK:
+        cached = _MEDIA_EXISTENCE_CACHE.get(dst_raw)
+        if cached is not None and (now - cached[0]) < MEDIA_EXISTENCE_CACHE_TTL_SEC:
+            return cached[1], cached[2]
+
+    exists_in_media = False
+    is_dir = False
+    try:
+        st_l = os.lstat(dst_raw)
+        exists_in_media = True
+        if stat_mod.S_ISLNK(st_l.st_mode):
+            try:
+                is_dir = stat_mod.S_ISDIR(os.stat(dst_raw).st_mode)
+            except OSError:
+                is_dir = False
+        else:
+            is_dir = stat_mod.S_ISDIR(st_l.st_mode)
+    except OSError:
+        exists_in_media = False
+        is_dir = False
+
+    with _MEDIA_EXISTENCE_LOCK:
+        _MEDIA_EXISTENCE_CACHE[dst_raw] = (now, exists_in_media, is_dir)
+    return exists_in_media, is_dir
+
+
 async def remove_item_record(
     cfg: Config,
     settings: SettingsStore,
@@ -221,7 +272,12 @@ async def remove_item_record(
             rec.get("message_id"),
             t("bot_record_removed", settings.ui_language, name=str(rec.get("name") or "")),
         )
-    return state.delete_by_id(item_id)
+    deleted = state.delete_by_id(item_id)
+    if deleted:
+        dst_raw = str(rec.get("dst_path") or "").strip()
+        if dst_raw:
+            invalidate_media_existence_cache(dst_raw)
+    return deleted
 
 
 def create_fastapi_app(
@@ -765,7 +821,7 @@ def create_fastapi_app(
         now = _time.monotonic()
         tmdb_names: list[str] = []
         tmdb_source = "fallback"
-        if genres_cache["data"] and (now - genres_cache["ts"]) < 21600:
+        if genres_cache["data"] and (now - genres_cache["ts"]) < GENRES_CACHE_TTL_SEC:
             tmdb_names = [normalize_genre_name(g["name"]) for g in genres_cache["data"] if g.get("name")]
             tmdb_source = "tmdb"
         else:
@@ -954,62 +1010,101 @@ def create_fastapi_app(
         sf = status.strip().lower()
         rows = state.list_items(status=None if (not sf or sf == "all") else sf)
         counts = state.counts()
-        items: list[dict[str, Any]] = []
-        for rec in rows:
-            real_name = str(rec.get("name") or rec["id"])
-            st = str(rec.get("status", "unknown"))
-            suggested_raw = rec.get("suggested")
-            suggested_cat = settings.get_category(suggested_raw) if suggested_raw else None
-            exists_in_torrent = bool(real_name and (cfg.torrent_dir / real_name).exists())
-            dst_raw = rec.get("dst_path") or ""
-            exists_in_media = bool(dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()))
-            needs_reorganize = False
-            reorg_cat_id = ""
-            incomplete_meta = False
-            unmatched_meta = False
-            if st == "moved" and exists_in_media:
-                owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
-                incomplete_meta = is_meta_incomplete(rec, cfg.media_dir, cat=owner_cat)
-                unmatched_meta = is_meta_unmatched(rec, cfg.media_dir, cat=owner_cat)
-                if item_action_handler and owner_cat:
-                    needs_reorganize, _ = compute_expected_dst(
+        total_count = state.total_count()
+        existing_banner_dismissed = state.get_meta("existing_banner_dismissed") == "1"
+        categories_snapshot = list(settings.categories)
+        home_country_snapshot = settings.home_country
+        has_action_handler = bool(item_action_handler)
+
+        def _build_items() -> list[dict[str, Any]]:
+            # Single directory listing for Inbox instead of per-row stat() calls over NFS
+            try:
+                torrent_names: set[str] = set(os.listdir(cfg.torrent_dir))
+            except OSError:
+                torrent_names = set()
+
+            out: list[dict[str, Any]] = []
+            for rec in rows:
+                real_name = str(rec.get("name") or rec["id"])
+                st = str(rec.get("status", "unknown"))
+                suggested_raw = rec.get("suggested")
+                suggested_cat = settings.get_category(suggested_raw) if suggested_raw else None
+                exists_in_torrent = bool(real_name and real_name in torrent_names)
+                dst_raw = str(rec.get("dst_path") or "").strip()
+                exists_in_media, is_dir = _probe_media_path(dst_raw) if dst_raw else (False, False)
+                needs_reorganize = False
+                reorg_cat_id = ""
+                incomplete_meta = False
+                unmatched_meta = False
+                if st == "moved" and exists_in_media:
+                    dst_path = Path(dst_raw)
+                    meta_dir = dst_path if is_dir else dst_path.parent
+                    meta = read_meta(meta_dir)
+                    owner_cat = resolve_moved_item_category(
                         rec,
-                        owner_cat,
                         cfg.media_dir,
-                        tmdb_language=cfg.tmdb_language,
-                        home_country=settings.home_country,
+                        categories_snapshot,
+                        preloaded_meta=meta,
+                        is_dir_hint=is_dir,
                     )
-                    if needs_reorganize:
-                        reorg_cat_id = owner_cat.id
-            items.append({
-                "id": rec["id"],
-                "name": real_name,
-                "status": st,
-                "category": rec.get("category") or "",
-                "suggested_id": suggested_cat.id if suggested_cat else "",
-                "suggested": suggested_cat.name if suggested_cat else (suggested_raw or ""),
-                "locale": rec.get("locale") or "",
-                "matched_title": rec.get("matched_title") or "",
-                "tmdb_id": rec.get("tmdb_id"),
-                "imdb_id": rec.get("imdb_id") or "",
-                "reason": rec.get("reason") or "",
-                "src_path": rec.get("src_path") or "",
-                "dst_path": dst_raw,
-                "updated_at": float(rec.get("updated_at") or 0),
-                "can_classify": bool(
-                    item_action_handler
-                    and ((st != "moved" and exists_in_torrent) or (st == "moved" and exists_in_media))
-                ),
-                "needs_reorganize": needs_reorganize,
-                "reorganize_category_id": reorg_cat_id,
-                "incomplete_meta": incomplete_meta,
-                "unmatched_meta": unmatched_meta,
-            })
+                    incomplete_meta = is_meta_incomplete(
+                        rec,
+                        cfg.media_dir,
+                        cat=owner_cat,
+                        preloaded_meta=meta,
+                        is_dir_hint=is_dir,
+                    )
+                    unmatched_meta = is_meta_unmatched(
+                        rec,
+                        cfg.media_dir,
+                        cat=owner_cat,
+                        preloaded_meta=meta,
+                        is_dir_hint=is_dir,
+                    )
+                    if has_action_handler and owner_cat:
+                        needs_reorganize, _ = compute_expected_dst(
+                            rec,
+                            owner_cat,
+                            cfg.media_dir,
+                            tmdb_language=cfg.tmdb_language,
+                            home_country=home_country_snapshot,
+                            preloaded_meta=meta,
+                            is_dir_hint=is_dir,
+                        )
+                        if needs_reorganize:
+                            reorg_cat_id = owner_cat.id
+                out.append({
+                    "id": rec["id"],
+                    "name": real_name,
+                    "status": st,
+                    "category": rec.get("category") or "",
+                    "suggested_id": suggested_cat.id if suggested_cat else "",
+                    "suggested": suggested_cat.name if suggested_cat else (suggested_raw or ""),
+                    "locale": rec.get("locale") or "",
+                    "matched_title": rec.get("matched_title") or "",
+                    "tmdb_id": rec.get("tmdb_id"),
+                    "imdb_id": rec.get("imdb_id") or "",
+                    "reason": rec.get("reason") or "",
+                    "src_path": rec.get("src_path") or "",
+                    "dst_path": dst_raw,
+                    "updated_at": float(rec.get("updated_at") or 0),
+                    "can_classify": bool(
+                        has_action_handler
+                        and ((st != "moved" and exists_in_torrent) or (st == "moved" and exists_in_media))
+                    ),
+                    "needs_reorganize": needs_reorganize,
+                    "reorganize_category_id": reorg_cat_id,
+                    "incomplete_meta": incomplete_meta,
+                    "unmatched_meta": unmatched_meta,
+                })
+            return out
+
+        items = await asyncio.to_thread(_build_items)
         return {
             "counts": counts,
-            "total": state.total_count(),
+            "total": total_count,
             "items": items,
-            "existing_banner_dismissed": state.get_meta("existing_banner_dismissed") == "1",
+            "existing_banner_dismissed": existing_banner_dismissed,
         }
 
     @app.post("/api/ui/dismiss-existing-banner", tags=["Items"], summary="Dismiss Existing Inbox Banner", response_model=OkResponse, responses={401: ERROR_RESPONSES[401]})
@@ -1024,6 +1119,8 @@ def create_fastapi_app(
         ok, detail = await item_action_handler(item_id.strip(), body.action.strip().lower(), body.category_id.strip())
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
+        invalidate_media_existence_cache()
+        invalidate_meta_cache()
         if on_download_added:
             on_download_added()
         return {"ok": True, "detail": detail}
@@ -1098,6 +1195,8 @@ def create_fastapi_app(
                 failed += 1
             results.append({"id": iid, "ok": ok, "detail": detail})
 
+        invalidate_media_existence_cache()
+        invalidate_meta_cache()
         return {
             "ok": True,
             "succeeded": succeeded,

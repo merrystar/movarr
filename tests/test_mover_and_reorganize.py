@@ -1117,21 +1117,31 @@ class TestMoverAndReorganize(unittest.TestCase):
                         return snap
                 raise AssertionError("SyncRepairJob timed out")
 
-            # 4a: Default (prune_missing=False) keeps missing record
-            snap_default = asyncio.run(_run_sync(dry_run=False, options={}))
-            self.assertEqual(snap_default["summary"]["pruned_records"], 0)
-            self.assertIsNotNone(state.get("Deleted.Movie.2020"))
-
-            # 4b: Dry run with prune_missing=True previews 1 record without deleting
-            snap_dry = asyncio.run(_run_sync(dry_run=True, options={"prune_missing": True}))
+            # 4a: Dry run previews 1 missing record without deleting (always-on Pass 4)
+            snap_dry = asyncio.run(_run_sync(dry_run=True, options={}))
             self.assertEqual(snap_dry["summary"]["pruned_records"], 1)
             self.assertIsNotNone(state.get("Deleted.Movie.2020"))
 
-            # 4c: Live run with prune_missing=True deletes only missing record
-            snap_live = asyncio.run(_run_sync(dry_run=False, options={"prune_missing": True}))
+            # 4b: Live run deletes only missing record while keeping existing record
+            snap_live = asyncio.run(_run_sync(dry_run=False, options={}))
             self.assertEqual(snap_live["summary"]["pruned_records"], 1)
             self.assertIsNone(state.get("Deleted.Movie.2020"))
             self.assertIsNotNone(state.get("Whiplash.2014"))
+
+            # 4c: Mass-prune safety guard skips pruning when >=5 moved rows exist yet zero are confirmed on disk
+            for i in range(5):
+                state.set(
+                    f"Ghost.Movie.{i}.2024",
+                    status="moved",
+                    category="Movies/United States",
+                    dst_path=str(media / "Movies" / "United States" / f"Ghost Movie {i} (2024)"),
+                )
+            # Remove the only surviving folder temporarily to simulate an unmounted/empty share
+            import shutil
+            shutil.rmtree(existing_movie)
+            snap_guard = asyncio.run(_run_sync(dry_run=False, options={}))
+            self.assertEqual(snap_guard["summary"]["pruned_records"], 0)
+            self.assertIsNotNone(state.get("Ghost.Movie.0.2024"))
 
     def test_undo_moved_item_local_and_symlink(self) -> None:
         from movarr.core.config import Config, SettingsStore

@@ -423,8 +423,6 @@
   "job_opt_overwrite_tip": "이미 .plexmatch 파일이 존재하는 폴더도 현재 .movarr.json · DB 메타데이터 기준으로 다시 씁니다.",
   "job_opt_full_sync": "강제 전체 동기화 (.movarr.json 기준으로 모든 DB 기록 새로고침)",
   "job_opt_full_sync_tip": "기본값은 누락되거나 경로가 어긋난 DB 기록만 갱신합니다. 이 옵션을 켜면 외부 API 호출 없이 이미 일치하는 항목까지 포함해 .movarr.json 기준으로 모든 DB 필드(제목·국가·ID)를 다시 맞춥니다.",
-  "job_opt_prune_missing": "디스크에 없는 DB 기록 정리",
-  "job_opt_prune_missing_tip": "디스크에서 이미 삭제되어 존재하지 않는 이동 완료 기록을 movarr.db에서 제거합니다.",
   "jobs_toggle_details_aria": "{name} 세부 정보 열기/닫기",
   "jobs_last_run_tip": "마지막 실행: {time}",
   "jobs_next_run_chip": "다음 {time}",

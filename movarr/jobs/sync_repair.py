@@ -11,6 +11,7 @@ from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
     MOVARR_META_FILENAME,
     cleanup_meta_for_record,
+    invalidate_meta_cache,
     pop_loose_file_meta,
     read_meta,
     record_folder_source,
@@ -21,6 +22,10 @@ from ..core.mover import _create_relative_symlink
 from ..core.state import StateStore
 from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
 from .reorganize import resolve_category_scan_roots
+
+# Safety threshold: skip automatic Pass 4 pruning when this many moved rows exist
+# yet zero destinations were confirmed on disk (protects against unmounted NFS/USB shares).
+MASS_PRUNE_MIN_RECORDS = 5
 
 
 def _resolve_broken_symlink_inbox_target(
@@ -80,7 +85,7 @@ def _scan_category_roots(
     media_dir: Path,
     scan_roots: list[Path],
 ) -> tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Path, dict[str, Any]]], dict[str, list[Path]], list[Path]]:
-    """Scan configured category roots off the event loop (safe for large NFS mounts)."""
+    """Scan configured category roots using os.scandir() off the event loop (safe for large NFS mounts)."""
     folder_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
     bucket_meta_dirs: list[tuple[Path, dict[str, Any]]] = []
     loose_file_index: dict[str, list[Path]] = {}
@@ -90,15 +95,21 @@ def _scan_category_roots(
     for root_dir in scan_roots:
         if not root_dir.is_dir():
             continue
-        for root, dirs, files in os.walk(root_dir):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            rpath = Path(root)
+        stack: list[Path] = [root_dir]
+        while stack:
+            rpath = stack.pop()
             if rpath in visited_dirs:
-                dirs[:] = []
                 continue
             visited_dirs.add(rpath)
 
-            meta = read_meta(rpath) if MOVARR_META_FILENAME in files else None
+            try:
+                with os.scandir(rpath) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+
+            has_meta_file = any(e.name == MOVARR_META_FILENAME and not e.is_dir(follow_symlinks=False) for e in entries)
+            meta = read_meta(rpath, use_cache=False) if has_meta_file else None
             has_sources = bool(meta and isinstance(meta.get("sources"), list) and meta["sources"])
             has_files_map = bool(meta and isinstance(meta.get("files"), dict) and meta["files"])
             if has_sources and meta is not None:
@@ -106,14 +117,28 @@ def _scan_category_roots(
             if has_files_map and meta is not None:
                 bucket_meta_dirs.append((rpath, meta))
 
-            for fn in files:
+            subdirs: list[Path] = []
+            for entry in entries:
+                fn = entry.name
                 if fn.startswith("."):
                     continue
-                fp = rpath / fn
-                if fp.is_symlink():
+                try:
+                    is_link = entry.is_symlink()
+                    is_dir = not is_link and entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                fp = Path(entry.path)
+                if is_dir:
+                    subdirs.append(fp)
+                    continue
+                if is_link:
                     all_symlinks.append(fp)
                 if not has_sources:
                     loose_file_index.setdefault(fn, []).append(fp)
+
+            if subdirs:
+                subdirs.sort(key=lambda p: p.name.lower(), reverse=True)
+                stack.extend(subdirs)
 
     return folder_meta_dirs, bucket_meta_dirs, loose_file_index, all_symlinks
 
@@ -124,7 +149,6 @@ class SyncRepairJob(BaseJob):
     supports_dry_run = True
     option_flags = [
         {"key": "full_sync", "label": "Force Full Sync (refresh all DB records from .movarr.json)", "default": False},
-        {"key": "prune_missing", "label": "Prune DB records missing from disk", "default": False},
     ]
 
     def __init__(self, cfg: Config, settings: SettingsStore, state: StateStore) -> None:
@@ -168,8 +192,8 @@ class SyncRepairJob(BaseJob):
         self.settings.reload_if_changed()
         self.settings.apply_runtime_overrides(self.cfg)
         self.state.reload_if_changed()
+        invalidate_meta_cache()
         full_sync = bool((options or {}).get("full_sync", False))
-        prune_missing = bool((options or {}).get("prune_missing", False))
 
         media_dir = self.cfg.media_dir
         inbox_dir = self.cfg.torrent_dir
@@ -184,7 +208,8 @@ class SyncRepairJob(BaseJob):
         migrated_meta = 0
         pruned_meta = 0
         pruned_records = 0
-        confirmed_present_names: set[str] = set()
+        confirmed_present_ids: set[str] = set()
+        confirmed_present_dsts: set[str] = set()
         actions_log: list[dict[str, str]] = []
 
         # Pass 0: Repair missing dst_path in legacy DB records & backfill missing .movarr.json for moved items
@@ -207,7 +232,9 @@ class SyncRepairJob(BaseJob):
 
             if resolved_path is None:
                 continue
-            confirmed_present_names.add(name)
+            if rec.get("id"):
+                confirmed_present_ids.add(str(rec["id"]))
+            confirmed_present_dsts.add(str(resolved_path))
 
             # Backfill missing dst_path on legacy DB rows (e.g. Friends moved before dst_path existed)
             if dst_raw != str(resolved_path):
@@ -306,6 +333,18 @@ class SyncRepairJob(BaseJob):
             ctx.set_progress(root_idx, len(scan_roots), stage="Scanning category folders", detail=rel_root)
 
         repaired_set: set[Path] = set()
+        # Index symlinks collected during the single scandir pass by their owning .movarr.json folder
+        # so Pass 1 does not trigger a second os.walk() over every media directory.
+        folder_meta_set = {folder for folder, _ in folder_meta_dirs}
+        symlinks_by_folder: dict[Path, list[Path]] = {}
+        for fp in all_symlinks:
+            cur = fp.parent
+            while cur != media_dir and cur != cur.parent:
+                if cur in folder_meta_set:
+                    symlinks_by_folder.setdefault(cur, []).append(fp)
+                    break
+                cur = cur.parent
+
         total_steps = len(folder_meta_dirs) + len(bucket_meta_dirs) + len(all_symlinks)
         done_steps = 0
         ctx.set_progress(0, total_steps, stage="Syncing & Repairing", detail="")
@@ -313,13 +352,11 @@ class SyncRepairJob(BaseJob):
         # Pass 1: Folder-level .movarr.json (relink broken symlinks + restore/sync DB records)
         for folder, meta in folder_meta_dirs:
             sources = meta.get("sources") or []
-            broken_links: list[Path] = await asyncio.to_thread(
-                lambda f=folder: [
-                    Path(r) / fn
-                    for r, _, fs in os.walk(f)
-                    for fn in fs
-                    if not fn.startswith(".") and (Path(r) / fn).is_symlink() and not (Path(r) / fn).exists()
-                ]
+            folder_links = symlinks_by_folder.get(folder) or []
+            broken_links: list[Path] = (
+                await asyncio.to_thread(lambda links=folder_links: [fp for fp in links if not fp.exists()])
+                if folder_links
+                else []
             )
             for fp in broken_links:
                 target = _resolve_broken_symlink_inbox_target(
@@ -348,7 +385,7 @@ class SyncRepairJob(BaseJob):
                 is_file = bool(src.get("is_file", False))
                 expected_dst = (folder / src_name) if is_file else folder
                 if expected_dst.exists() or expected_dst.is_symlink():
-                    confirmed_present_names.add(src_name)
+                    confirmed_present_dsts.add(str(expected_dst))
                 existing_rec = self.state.get_moved(src_name, dst_path=str(expected_dst)) or self.state.get_moved(src_name)
                 needs_sync = (
                     existing_rec is None
@@ -397,6 +434,7 @@ class SyncRepairJob(BaseJob):
                     continue
                 cur_fp = bucket_dir / fname
                 if cur_fp.exists() or cur_fp.is_symlink():
+                    confirmed_present_dsts.add(str(cur_fp))
                     rel_bucket = bucket_dir.relative_to(media_dir).as_posix() if bucket_dir != media_dir else ""
                     existing_rec = self.state.get_moved(fname, dst_path=str(cur_fp)) or self.state.get_moved(fname)
                     if full_sync or (
@@ -423,7 +461,7 @@ class SyncRepairJob(BaseJob):
                     matches = [p for p in loose_file_index.get(fname, []) if p.parent != bucket_dir]
                     if len(matches) == 1:
                         new_fp = matches[0]
-                        confirmed_present_names.add(fname)
+                        confirmed_present_dsts.add(str(new_fp))
                         new_rel_bucket = new_fp.parent.relative_to(media_dir).as_posix() if new_fp.parent != media_dir else ""
                         if not dry_run:
                             _, resolved_entry_country = resolve_meta_country(
@@ -507,22 +545,35 @@ class SyncRepairJob(BaseJob):
                 ctx.set_progress(done_steps, total_steps, stage="Checking symlinks", detail=fp.name)
                 await asyncio.sleep(0)
 
-        # Pass 4 (optional): Prune moved DB records whose destination no longer exists on disk
-        if prune_missing:
-            if not scan_roots:
+        # Pass 4: Always prune moved DB records whose destination no longer exists on disk (guarded against unmounted shares)
+        if not scan_roots:
+            ctx.log(
+                "WARNING",
+                "[PRUNE-SKIP] Skipping missing-record pruning because no configured category folders exist under MEDIA_DIR.",
+            )
+        else:
+            remaining_moved = self.state.list_items(status="moved")
+            if (
+                len(remaining_moved) >= MASS_PRUNE_MIN_RECORDS
+                and not confirmed_present_ids
+                and not confirmed_present_dsts
+            ):
                 ctx.log(
                     "WARNING",
-                    "[PRUNE-SKIP] Skipping missing-record pruning because no configured category folders exist under MEDIA_DIR.",
+                    f"[PRUNE-SKIP] Skipping missing-record pruning: {len(remaining_moved)} moved record(s) in DB "
+                    "but zero destinations confirmed on disk (media share may be unmounted).",
                 )
             else:
-                remaining_moved = self.state.list_items(status="moved")
                 ctx.set_progress(0, len(remaining_moved), stage="Pruning missing records", detail="")
                 for rec in remaining_moved:
+                    rec_id = str(rec.get("id") or "").strip()
                     name = str(rec.get("name") or "")
-                    if not name or name in confirmed_present_names:
+                    dst_raw = str(rec.get("dst_path") or "").strip()
+                    if not name:
+                        continue
+                    if (rec_id and rec_id in confirmed_present_ids) or (dst_raw and dst_raw in confirmed_present_dsts):
                         continue
                     cat_rel = str(rec.get("category") or "").strip("/")
-                    dst_raw = str(rec.get("dst_path") or "").strip()
                     exists_on_disk = False
                     if dst_raw and (Path(dst_raw).exists() or Path(dst_raw).is_symlink()):
                         exists_on_disk = True
@@ -535,11 +586,8 @@ class SyncRepairJob(BaseJob):
 
                     if not dry_run:
                         cleanup_meta_for_record(media_dir, rec)
-                        rec_id = str(rec.get("id") or "").strip()
                         if rec_id:
                             self.state.delete_by_id(rec_id)
-                        else:
-                            self.state.delete(name)
                     pruned_records += 1
                     ctx.inc_metric("pruned_records")
                     target_label = dst_raw or (f"{cat_rel}/{name}" if cat_rel else "(missing)")
@@ -549,6 +597,8 @@ class SyncRepairJob(BaseJob):
                         "reason": "Pruned missing moved record",
                     })
                     ctx.log("INFO", f"[{'PLAN' if dry_run else 'PRUNE-DB'}] Missing from disk: {name} ({target_label})")
+
+        invalidate_meta_cache()
 
         ctx.set_progress(total_steps, total_steps, stage="Done", detail="")
         ctx.log(
