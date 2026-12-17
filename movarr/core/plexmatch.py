@@ -19,7 +19,8 @@ DEFAULT_VIDEO_EXTENSIONS = frozenset(
 MANAGED_EPISODES_START = "# --- movarr:episodes:start ---"
 MANAGED_EPISODES_END = "# --- movarr:episodes:end ---"
 MANAGED_EPISODES_NOTE_1 = "# Managed by Movarr — do not edit inside this block."
-MANAGED_EPISODES_NOTE_2 = "# Add custom rules BELOW this block to override Movarr entries."
+MANAGED_EPISODES_NOTE_2 = "# Edit episode mappings in Movarr WebUI (History -> .plexmatch)."
+CUSTOM_RULES_HINT = "# Add custom rules below this line to override Movarr entries."
 
 # Explicit SxxEyy (optionally multi-episode S01E01-E02)
 _RE_SXXEXX = re.compile(
@@ -244,6 +245,8 @@ def extract_custom_plexmatch_lines(existing_content: str) -> list[str]:
             continue
         if in_managed_block:
             continue
+        if stripped == CUSTOM_RULES_HINT:
+            continue
         lower = stripped.lower()
         if lower.startswith(("title:", "tmdbid:", "imdbid:")):
             continue
@@ -285,6 +288,7 @@ def build_plexmatch_content(
         out_lines.append(MANAGED_EPISODES_NOTE_2)
         out_lines.extend(mapped_ep_lines)
         out_lines.append(MANAGED_EPISODES_END)
+        out_lines.append(CUSTOM_RULES_HINT)
     if custom_lines:
         out_lines.append("")
         out_lines.extend(custom_lines)

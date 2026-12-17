@@ -183,6 +183,7 @@ export interface TrackedItem {
   incomplete_meta?: boolean;
   unmatched_meta?: boolean;
   can_edit_plexmatch?: boolean;
+  has_custom_plexmatch?: boolean;
 }
 
 export interface DownloadBackendInfo {

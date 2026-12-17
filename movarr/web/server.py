@@ -95,6 +95,7 @@ from ..core.media_meta import (
     set_plexmatch_episodes,
 )
 from ..core.plexmatch import (
+    MANAGED_EPISODES_START,
     build_episode_mapping_entries,
     build_plexmatch_content,
     extract_custom_plexmatch_lines,
@@ -1001,6 +1002,7 @@ def create_fastapi_app(
                 incomplete_meta = False
                 unmatched_meta = False
                 can_edit_plexmatch = False
+                has_custom_plexmatch = False
                 if st == "moved" and exists_in_media:
                     dst_path = Path(dst_raw)
                     meta, _, _ = read_item_meta(dst_path, real_name, is_dir=is_dir)
@@ -1015,6 +1017,14 @@ def create_fastapi_app(
                         is_dir
                         and owner_cat is not None
                         and bool(owner_cat.write_plexmatch)
+                    )
+                    has_custom_plexmatch = bool(
+                        can_edit_plexmatch
+                        and isinstance(meta, dict)
+                        and (
+                            (isinstance(meta.get("plexmatch_episodes"), dict) and bool(meta["plexmatch_episodes"]))
+                            or meta.get("plexmatch_include_episodes") is False
+                        )
                     )
                     incomplete_meta = is_meta_incomplete(
                         rec,
@@ -1066,6 +1076,7 @@ def create_fastapi_app(
                     "incomplete_meta": incomplete_meta,
                     "unmatched_meta": unmatched_meta,
                     "can_edit_plexmatch": can_edit_plexmatch,
+                    "has_custom_plexmatch": has_custom_plexmatch,
                 })
             return out
 
@@ -1112,10 +1123,6 @@ def create_fastapi_app(
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
             entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
-            if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
-                include_episodes = bool(meta_dict["plexmatch_include_episodes"])
-            else:
-                include_episodes = str(meta_dict.get("media_type") or "").lower() == "tv"
             pm_path = target_dir / ".plexmatch"
             existing_text = ""
             if pm_path.is_file():
@@ -1123,6 +1130,10 @@ def create_fastapi_app(
                     existing_text = pm_path.read_text(encoding="utf-8")
                 except OSError:
                     existing_text = ""
+            if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
+                include_episodes = bool(meta_dict["plexmatch_include_episodes"])
+            else:
+                include_episodes = MANAGED_EPISODES_START in existing_text
             custom_lines = extract_custom_plexmatch_lines(existing_text)
             preview = build_plexmatch_content(
                 title=title,
@@ -1217,16 +1228,33 @@ def create_fastapi_app(
                 episode_entries=entries if include_episodes else [],
                 existing_content=existing_text,
             )
+            try:
+                rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
+            except ValueError:
+                rel_dir = ""
             return {
                 "ok": True,
                 "wrote": wrote,
+                "rel_dir": rel_dir,
                 "include_episodes": include_episodes,
                 "custom_lines": custom_lines,
                 "entries": entries,
                 "preview": preview,
             }
 
-        return await asyncio.to_thread(_save)
+        res_payload = await asyncio.to_thread(_save)
+        plex_refreshed = False
+        if write_file and res_payload.get("rel_dir") and settings.integration_enabled("plex"):
+            try:
+                from ..integrations.clients import refresh_plex_path
+
+                async with aiohttp.ClientSession() as session:
+                    plex_refreshed = await refresh_plex_path(cfg, session, str(res_payload["rel_dir"]))
+            except Exception as exc:
+                log.warning("Plex refresh after .plexmatch save failed: %s", exc)
+        res_payload.pop("rel_dir", None)
+        res_payload["plex_refreshed"] = plex_refreshed
+        return res_payload
 
     @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record", response_model=OkResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
     async def delete_item_record(item_id: str) -> dict[str, Any]:

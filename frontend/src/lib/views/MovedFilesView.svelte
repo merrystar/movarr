@@ -203,9 +203,10 @@
         lines.push('');
         lines.push('# --- movarr:episodes:start ---');
         lines.push('# Managed by Movarr — do not edit inside this block.');
-        lines.push('# Add custom rules BELOW this block to override Movarr entries.');
+        lines.push('# Edit episode mappings in Movarr WebUI (History -> .plexmatch).');
         lines.push(...epLines);
         lines.push('# --- movarr:episodes:end ---');
+        lines.push('# Add custom rules below this line to override Movarr entries.');
       }
     }
 
@@ -215,6 +216,32 @@
       lines.push(...custom);
     }
     return lines.join('\n') + '\n';
+  });
+
+  function canonicalPlexmatchSlot(raw: string): string {
+    const up = raw.trim().toUpperCase();
+    const mSp = /^SP(\d{1,3})$/.exec(up);
+    if (mSp) return `S00E${String(Number(mSp[1])).padStart(2, '0')}`;
+    const mSe = /^S(\d{1,2})E(\d{1,3})(?:-E?(\d{1,3}))?$/.exec(up);
+    if (mSe) {
+      const base = `S${String(Number(mSe[1])).padStart(2, '0')}E${String(Number(mSe[2])).padStart(2, '0')}`;
+      return mSe[3] ? `${base}-E${String(Number(mSe[3])).padStart(2, '0')}` : base;
+    }
+    return up;
+  }
+
+  const plexmatchDuplicateSlots = $derived.by(() => {
+    if (!plexmatchData || !plexmatchIncludeEpisodes) return [] as string[];
+    const counts = new Map<string, number>();
+    for (const e of plexmatchData.entries) {
+      const val = (plexmatchDraft[e.rel_path] ?? '').trim();
+      if (!val) continue;
+      const slot = canonicalPlexmatchSlot(val);
+      counts.set(slot, (counts.get(slot) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .filter(([, cnt]) => cnt > 1)
+      .map(([slot]) => slot);
   });
 
   const plexmatchDirGroups = $derived.by(() => {
@@ -327,7 +354,8 @@
         refreshed[e.rel_path] = e.effective_hint;
       }
       plexmatchDraft = refreshed;
-      ontoast(m.plexmatch_saved());
+      ontoast(data.plex_refreshed ? m.plexmatch_saved_refreshed() : m.plexmatch_saved());
+      onrefresh();
     } catch (err) {
       ontoast(m.plexmatch_save_failed({ detail: String(err) }));
     } finally {
@@ -1061,6 +1089,11 @@
                       {m.badge_unmatched_meta()}
                     </span>
                   {/if}
+                  {#if it.has_custom_plexmatch}
+                    <span class="inline-block whitespace-nowrap rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-ink">
+                      {m.badge_custom_plexmatch()}
+                    </span>
+                  {/if}
                 </div>
               </td>
               <td class="px-3 py-3 align-top">
@@ -1358,9 +1391,6 @@
           </div>
           <div class="truncate font-mono text-[11px] text-ink-muted">{plexmatchData.plexmatch_path}</div>
         </div>
-        <Button variant="secondary" size="xs" onclick={resetPlexmatchToAuto}>
-          {m.plexmatch_reset_auto()}
-        </Button>
       </div>
 
       <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
@@ -1401,9 +1431,20 @@
           <Button variant="secondary" size="xs" onclick={applyPlexmatchBatchFill}>
             {m.plexmatch_batch_fill()}
           </Button>
+          <div class="ml-auto">
+            <Button variant="secondary" size="xs" onclick={resetPlexmatchToAuto}>
+              {m.plexmatch_reset_auto()}
+            </Button>
+          </div>
         </div>
 
         <p class="px-0.5 text-[11px] text-ink-muted">{m.plexmatch_code_hint()}</p>
+
+        {#if plexmatchDuplicateSlots.length > 0}
+          <div class="rounded-lg border border-warn-ink/20 bg-warn-soft px-3 py-2 text-xs font-medium text-warn-ink">
+            ⚠️ {m.plexmatch_dup_warning({ slots: plexmatchDuplicateSlots.join(', ') })}
+          </div>
+        {/if}
 
         <div class="max-h-72 overflow-y-auto rounded-lg border border-line-subtle">
           <table class="w-full text-left text-xs">
@@ -1439,7 +1480,7 @@
                           [entry.rel_path]: (e.currentTarget as HTMLInputElement).value,
                         };
                       }}
-                      placeholder="S01E01 / SP01"
+                      placeholder={m.plexmatch_code_empty_placeholder()}
                       class="field-input h-7 w-full py-0 font-mono text-xs"
                     />
                   </td>
