@@ -32,22 +32,32 @@
     if (!tipEl || activeEl !== el) return;
     const rect = el.getBoundingClientRect();
     const tipRect = tipEl.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const docWidth = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
+    const spaceAbove = rect.top - EDGE_PAD_PX;
+    const spaceBelow = window.innerHeight - rect.bottom - EDGE_PAD_PX;
 
-    let nextTop = rect.top - tipRect.height - GAP_PX;
-    if (nextTop < EDGE_PAD_PX) {
-      nextTop = rect.bottom + GAP_PX;
+    let nextTop = rect.top + scrollY - tipRect.height - GAP_PX;
+    if (spaceAbove < tipRect.height + GAP_PX && spaceBelow > spaceAbove) {
+      nextTop = rect.bottom + scrollY + GAP_PX;
     }
-    if (nextTop + tipRect.height > vh - EDGE_PAD_PX) {
-      nextTop = Math.max(EDGE_PAD_PX, vh - tipRect.height - EDGE_PAD_PX);
-    }
+    nextTop = Math.max(EDGE_PAD_PX, nextTop);
 
-    let nextLeft = rect.left + rect.width / 2 - tipRect.width / 2;
-    nextLeft = Math.max(EDGE_PAD_PX, Math.min(vw - tipRect.width - EDGE_PAD_PX, nextLeft));
+    let nextLeft = rect.left + scrollX + rect.width / 2 - tipRect.width / 2;
+    nextLeft = Math.max(EDGE_PAD_PX, Math.min(docWidth - tipRect.width - EDGE_PAD_PX, nextLeft));
 
     top = Math.round(nextTop);
     left = Math.round(nextLeft);
+  }
+
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
   }
 
   function scheduleShow(el: HTMLElement) {
@@ -133,10 +143,11 @@
 
 {#if visible && text}
   <div
+    use:portal
     bind:this={tipEl}
     role="tooltip"
     style={`top: ${top}px; left: ${left}px;`}
-    class="pointer-events-none fixed z-[80] max-w-xs rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] leading-snug shadow-lg"
+    class="pointer-events-none absolute z-[80] max-w-xs rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] leading-snug shadow-lg"
   >
     <div class={sub ? 'font-semibold text-ink' : 'font-medium text-ink'}>{text}</div>
     {#if sub}
