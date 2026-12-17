@@ -22,6 +22,18 @@ MANAGED_EPISODES_NOTE_1 = "# Managed by Movarr — do not edit inside this block
 MANAGED_EPISODES_NOTE_2 = "# Edit episode mappings in Movarr WebUI (History -> .plexmatch)."
 CUSTOM_RULES_HINT = "# Add custom rules below this line to override Movarr entries."
 
+MANAGED_IGNORE_START = "# --- movarr:ignore:start ---"
+MANAGED_IGNORE_END = "# --- movarr:ignore:end ---"
+MANAGED_IGNORE_NOTE_1 = "# Managed by Movarr — do not edit inside this block."
+MANAGED_IGNORE_NOTE_2 = "# Edit ignored files in Movarr WebUI (History -> .plexmatch)."
+
+_RE_NATURAL_SPLIT = re.compile(r"(\d+)")
+
+
+def _natural_sort_key(text: str) -> list[tuple[int, int | str]]:
+    """Natural sort key so SP1 < SP2 < SP10 instead of SP1 < SP10 < SP2."""
+    return [(0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in _RE_NATURAL_SPLIT.split(text)]
+
 # Explicit SxxEyy (optionally multi-episode S01E01-E02)
 _RE_SXXEXX = re.compile(
     r"(?<![A-Za-z0-9])S(?P<s>\d{1,2})[\s._-]*E(?P<e1>\d{1,3})(?:[\s._-]*-?[\s._-]*E?(?P<e2>\d{1,3}))?(?![A-Za-z0-9])",
@@ -54,6 +66,14 @@ _RE_STANDALONE_EP = re.compile(
     r"|제\s*(?P<ep4>\d{1,3})\s*화)",
     re.IGNORECASE,
 )
+# Space-separated 2-3 digit episode number before bracketed metadata or end of stem
+# e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Kemono Friends 01"
+_RE_SPACE_NUM_EP = re.compile(
+    r"\s+(?P<ep>\d{2,3})(?:v\d)?(?=\s*[\[\(]|$)",
+    re.IGNORECASE,
+)
+# Tokenized space-delimited number candidate for folder-context episode detection
+_RE_CONTEXT_NUM = re.compile(r"(?<=\s)(\d{1,3})(?:v\d)?(?=\s|$)", re.IGNORECASE)
 # Valid Plex episode hint code (e.g. S01E02, S01E01-E02, SP01, S00E01)
 _RE_VALID_HINT = re.compile(
     r"^(?:S\d{1,2}E\d{1,3}(?:-E?\d{1,3})?|SP\d{1,3})$",
@@ -153,7 +173,59 @@ def detect_episode_hint(rel_posix: str) -> str:
                 season_num = _extract_dir_season(norm) or 1
                 return f"S{season_num:02d}E{ep_num:02d}"
 
+    # Case 4: Space-separated 2-3 digit episode before bracketed tags or end of stem
+    # e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Show 01"
+    space_matches = list(_RE_SPACE_NUM_EP.finditer(stem))
+    for m_sp in reversed(space_matches):
+        ep_num = int(m_sp.group("ep"))
+        if ep_num > 0 and ep_num not in _EXCLUDED_EP_NUMS and not (1900 <= ep_num <= 2099):
+            season_num = _extract_dir_season(norm) or 1
+            return f"S{season_num:02d}E{ep_num:02d}"
+
     return ""
+
+
+def _detect_contextual_episodes(rel_files: list[str], already_detected: dict[str, str]) -> dict[str, str]:
+    """Detect space-delimited episode numbers with trailing subtitles using sibling filenames in the same folder.
+
+    Example: "Show 01 Savanna.mkv" and "Show 02 Jungle.mkv" share the prefix "show" with varying numbers,
+    so they are confidently detected as S01E01 and S01E02 without false-positiving fixed title numbers.
+    """
+    by_dir: dict[str, list[str]] = {}
+    for rel in rel_files:
+        if already_detected.get(rel):
+            continue
+        if _RE_SINGLE_S_DIR.search(rel) or _RE_SPECIAL_OR_EXTRA.search(rel):
+            continue
+        dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        by_dir.setdefault(dir_group, []).append(rel)
+
+    detected: dict[str, str] = {}
+    for _dir_group, group_files in by_dir.items():
+        if len(group_files) < 2:
+            continue
+        # Map normalized prefix -> list of (rel_path, ep_num)
+        prefix_groups: dict[str, list[tuple[str, int]]] = {}
+        for rel in group_files:
+            stem = Path(rel.rsplit("/", 1)[-1]).stem
+            for m in _RE_CONTEXT_NUM.finditer(stem):
+                ep_num = int(m.group(1))
+                if ep_num <= 0 or ep_num in _EXCLUDED_EP_NUMS or (1900 <= ep_num <= 2099):
+                    continue
+                prefix = stem[: m.start()].strip().lower()
+                if len(prefix) < 2:
+                    continue
+                prefix_groups.setdefault(prefix, []).append((rel, ep_num))
+                break  # First valid space-delimited number after prefix
+
+        for _prefix, items in prefix_groups.items():
+            distinct_nums = {num for _, num in items}
+            if len(items) >= 2 and len(distinct_nums) >= 2:
+                for rel, ep_num in items:
+                    if rel not in detected:
+                        season_num = _extract_dir_season(rel) or 1
+                        detected[rel] = f"S{season_num:02d}E{ep_num:02d}"
+    return detected
 
 
 def scan_folder_video_files(
@@ -167,9 +239,9 @@ def scan_folder_video_files(
     exts = {e.lower() for e in (video_exts or DEFAULT_VIDEO_EXTENSIONS)}
     found: list[str] = []
     for root, dirs, files in os.walk(target_dir):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        dirs[:] = sorted((d for d in dirs if not d.startswith(".")), key=_natural_sort_key)
         rpath = Path(root)
-        for fn in sorted(files):
+        for fn in sorted(files, key=_natural_sort_key):
             if fn.startswith("."):
                 continue
             fp = rpath / fn
@@ -180,7 +252,7 @@ def scan_folder_video_files(
             except ValueError:
                 continue
             found.append(rel)
-    found.sort(key=lambda s: s.lower())
+    found.sort(key=_natural_sort_key)
     return found
 
 
@@ -188,13 +260,17 @@ def build_episode_mapping_entries(
     target_dir: Path,
     *,
     manual_overrides: dict[str, str] | None = None,
+    ignored_files: list[str] | set[str] | None = None,
     video_exts: set[str] | frozenset[str] | None = None,
-) -> list[dict[str, str]]:
-    """Build per-file episode mapping state combining auto-detection and .movarr.json overrides."""
+) -> list[dict[str, Any]]:
+    """Build per-file episode mapping state combining auto-detection, .movarr.json overrides, and ignored files."""
+    meta = read_meta(target_dir) or {}
     if manual_overrides is None:
-        meta = read_meta(target_dir) or {}
         raw_map = meta.get("plexmatch_episodes")
         manual_overrides = raw_map if isinstance(raw_map, dict) else {}
+    if ignored_files is None:
+        raw_ign = meta.get("plexignore_files")
+        ignored_files = raw_ign if isinstance(raw_ign, list) else []
 
     norm_manual: dict[str, str] = {}
     for k, v in manual_overrides.items():
@@ -202,12 +278,26 @@ def build_episode_mapping_entries(
         if rk:
             norm_manual[rk] = str(v or "").strip()
 
+    norm_ignored: set[str] = {
+        str(p).replace("\\", "/").strip("/")
+        for p in ignored_files
+        if str(p).replace("\\", "/").strip("/")
+    }
+
     rel_files = scan_folder_video_files(target_dir, video_exts=video_exts)
-    entries: list[dict[str, str]] = []
+    base_hints = {rel: detect_episode_hint(rel) for rel in rel_files}
+    ctx_hints = _detect_contextual_episodes(rel_files, base_hints)
+
+    entries: list[dict[str, Any]] = []
     for rel in rel_files:
-        auto_hint = detect_episode_hint(rel)
+        auto_hint = base_hints[rel] or ctx_hints.get(rel, "")
         dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
-        if rel in norm_manual:
+        is_ignored = rel in norm_ignored
+        if is_ignored:
+            eff = ""
+            source = "ignored"
+            manual_val = ""
+        elif rel in norm_manual:
             raw_override = norm_manual[rel]
             eff = normalize_episode_hint(raw_override) if raw_override else ""
             source = "manual" if eff else "unmapped"
@@ -224,6 +314,7 @@ def build_episode_mapping_entries(
                 "manual_hint": manual_val,
                 "effective_hint": eff,
                 "source": source,
+                "ignored": is_ignored,
             }
         )
     return entries
@@ -275,6 +366,8 @@ def build_plexmatch_content(
 
     mapped_ep_lines: list[str] = []
     for entry in episode_entries or []:
+        if entry.get("ignored"):
+            continue
         eff = str(entry.get("effective_hint") or "").strip()
         rel = str(entry.get("rel_path") or "").strip()
         if eff and rel:
@@ -294,3 +387,100 @@ def build_plexmatch_content(
         out_lines.extend(custom_lines)
 
     return "\n".join(out_lines) + "\n"
+
+
+def extract_custom_plexignore_lines(existing_content: str) -> list[str]:
+    """Extract user-authored lines outside Movarr's managed .plexignore block."""
+    custom_lines: list[str] = []
+    if not existing_content:
+        return custom_lines
+    in_managed = False
+    for raw_line in existing_content.splitlines():
+        stripped = raw_line.strip()
+        if stripped == MANAGED_IGNORE_START:
+            in_managed = True
+            continue
+        if stripped == MANAGED_IGNORE_END:
+            in_managed = False
+            continue
+        if in_managed:
+            continue
+        if stripped:
+            custom_lines.append(raw_line.rstrip())
+    return custom_lines
+
+
+def build_plexignore_content(
+    ignored_rel_paths: list[str],
+    existing_content: str = "",
+) -> str:
+    """Render .plexignore preserving user-authored custom rules; returns '' if nothing remains."""
+    cleaned = sorted(
+        {str(p).replace("\\", "/").strip("/") for p in (ignored_rel_paths or []) if str(p).replace("\\", "/").strip("/")},
+        key=_natural_sort_key,
+    )
+    custom_lines = extract_custom_plexignore_lines(existing_content)
+    if not cleaned and not custom_lines:
+        return ""
+
+    out_lines: list[str] = []
+    if cleaned:
+        out_lines.append(MANAGED_IGNORE_START)
+        out_lines.append(MANAGED_IGNORE_NOTE_1)
+        out_lines.append(MANAGED_IGNORE_NOTE_2)
+        out_lines.extend(cleaned)
+        out_lines.append(MANAGED_IGNORE_END)
+    if custom_lines:
+        if out_lines:
+            out_lines.append("")
+        out_lines.extend(custom_lines)
+    return "\n".join(out_lines) + "\n"
+
+
+def sync_plexignore_file(
+    target_dir: Path,
+    ignored_rel_paths: list[str],
+    *,
+    dry_run: bool = False,
+) -> str:
+    """Write, update, or remove <target_dir>/.plexignore. Returns 'written', 'removed', or 'unchanged'."""
+    if not target_dir.is_dir():
+        return "unchanged"
+    pi_path = target_dir / ".plexignore"
+    existing_content = ""
+    if pi_path.is_file():
+        try:
+            existing_content = pi_path.read_text(encoding="utf-8")
+        except OSError:
+            existing_content = ""
+    new_content = build_plexignore_content(ignored_rel_paths, existing_content=existing_content)
+    if not new_content:
+        if not pi_path.is_file():
+            return "unchanged"
+        if dry_run:
+            log.info("[PLEXIGNORE-PLAN] remove %s", pi_path)
+            return "removed"
+        try:
+            pi_path.unlink()
+            log.info("[PLEXIGNORE-REMOVED] %s", pi_path)
+            return "removed"
+        except OSError as exc:
+            log.warning("Failed to remove %s: %s", pi_path, exc)
+            return "unchanged"
+
+    if pi_path.is_file() and existing_content == new_content:
+        return "unchanged"
+    if dry_run:
+        log.info("[PLEXIGNORE-PLAN] write %s (%d entries)", pi_path, len(ignored_rel_paths))
+        return "written"
+    try:
+        pi_path.write_text(new_content, encoding="utf-8")
+        try:
+            os.chmod(pi_path, 0o666)
+        except OSError:
+            pass
+        log.info("[PLEXIGNORE-UPDATED] %s (%d entries)", pi_path, len(ignored_rel_paths))
+        return "written"
+    except OSError as exc:
+        log.warning("Failed to write %s: %s", pi_path, exc)
+        return "unchanged"

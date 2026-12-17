@@ -97,9 +97,12 @@ from ..core.media_meta import (
 from ..core.plexmatch import (
     MANAGED_EPISODES_START,
     build_episode_mapping_entries,
+    build_plexignore_content,
     build_plexmatch_content,
+    extract_custom_plexignore_lines,
     extract_custom_plexmatch_lines,
     normalize_episode_hint,
+    sync_plexignore_file,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
 from ..core.parser import list_all_countries, list_all_languages
@@ -1023,6 +1026,7 @@ def create_fastapi_app(
                         and isinstance(meta, dict)
                         and (
                             (isinstance(meta.get("plexmatch_episodes"), dict) and bool(meta["plexmatch_episodes"]))
+                            or (isinstance(meta.get("plexignore_files"), list) and bool(meta["plexignore_files"]))
                             or meta.get("plexmatch_include_episodes") is False
                         )
                     )
@@ -1142,6 +1146,16 @@ def create_fastapi_app(
                 episode_entries=entries if include_episodes else [],
                 existing_content=existing_text,
             )
+            pi_path = target_dir / ".plexignore"
+            existing_pi_text = ""
+            if pi_path.is_file():
+                try:
+                    existing_pi_text = pi_path.read_text(encoding="utf-8")
+                except OSError:
+                    existing_pi_text = ""
+            ignored_files = [str(e["rel_path"]) for e in entries if e.get("ignored")]
+            plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
+            plexignore_preview = build_plexignore_content(ignored_files, existing_content=existing_pi_text)
             try:
                 rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
             except ValueError:
@@ -1152,11 +1166,15 @@ def create_fastapi_app(
                 "target_dir": rel_dir,
                 "plexmatch_path": f"{rel_dir}/.plexmatch",
                 "plexmatch_exists": pm_path.is_file(),
+                "plexignore_exists": pi_path.is_file(),
                 "title": title,
                 "tmdb_id": int(tmdb_id) if tmdb_id else None,
                 "imdb_id": imdb_id,
                 "include_episodes": include_episodes,
                 "custom_lines": custom_lines,
+                "ignored_files": ignored_files,
+                "plexignore_custom_lines": plexignore_custom_lines,
+                "plexignore_preview": plexignore_preview,
                 "entries": entries,
                 "preview": preview,
             }
@@ -1179,12 +1197,19 @@ def create_fastapi_app(
             raise HTTPException(status_code=400, detail="episodes object is required")
         write_file = bool(body.get("write_file", True))
         include_episodes = bool(body.get("include_episodes", True))
+        raw_ignored = body.get("ignored_files") if isinstance(body, dict) else None
+        cleaned_ignored: list[str] = []
+        if isinstance(raw_ignored, list):
+            cleaned_ignored = sorted(
+                {str(p).replace("\\", "/").strip("/") for p in raw_ignored if str(p).replace("\\", "/").strip("/")}
+            )
+        ignored_set = set(cleaned_ignored)
 
         # Validate every non-empty episode code before touching disk
         validated: dict[str, str] = {}
         for k, v in raw_episodes.items():
             rel = str(k).replace("\\", "/").strip("/")
-            if not rel:
+            if not rel or rel in ignored_set:
                 continue
             raw_code = str(v or "").strip()
             if not raw_code:
@@ -1205,18 +1230,26 @@ def create_fastapi_app(
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
 
-            set_plexmatch_episodes(target_dir, validated, include_episodes=include_episodes)
+            set_plexmatch_episodes(
+                target_dir,
+                validated,
+                include_episodes=include_episodes,
+                ignored_files=cleaned_ignored,
+            )
             wrote = False
-            if write_file and title and (tmdb_id or imdb_id):
-                wrote = write_plexmatch_if_needed(
-                    target_dir,
-                    title,
-                    int(tmdb_id) if tmdb_id else None,
-                    imdb_id=imdb_id,
-                    overwrite=True,
-                    include_episodes=include_episodes,
-                    video_exts=settings.video_extensions,
-                )
+            plexignore_status = "unchanged"
+            if write_file:
+                plexignore_status = sync_plexignore_file(target_dir, cleaned_ignored)
+                if title and (tmdb_id or imdb_id):
+                    wrote = write_plexmatch_if_needed(
+                        target_dir,
+                        title,
+                        int(tmdb_id) if tmdb_id else None,
+                        imdb_id=imdb_id,
+                        overwrite=True,
+                        include_episodes=include_episodes,
+                        video_exts=settings.video_extensions,
+                    )
             entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
             pm_path = target_dir / ".plexmatch"
             existing_text = pm_path.read_text(encoding="utf-8") if pm_path.is_file() else ""
@@ -1228,6 +1261,10 @@ def create_fastapi_app(
                 episode_entries=entries if include_episodes else [],
                 existing_content=existing_text,
             )
+            pi_path = target_dir / ".plexignore"
+            existing_pi_text = pi_path.read_text(encoding="utf-8") if pi_path.is_file() else ""
+            plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
+            plexignore_preview = build_plexignore_content(cleaned_ignored, existing_content=existing_pi_text)
             try:
                 rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
             except ValueError:
@@ -1235,9 +1272,14 @@ def create_fastapi_app(
             return {
                 "ok": True,
                 "wrote": wrote,
+                "plexignore_status": plexignore_status,
+                "plexignore_exists": pi_path.is_file(),
                 "rel_dir": rel_dir,
                 "include_episodes": include_episodes,
                 "custom_lines": custom_lines,
+                "ignored_files": cleaned_ignored,
+                "plexignore_custom_lines": plexignore_custom_lines,
+                "plexignore_preview": plexignore_preview,
                 "entries": entries,
                 "preview": preview,
             }

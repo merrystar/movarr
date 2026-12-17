@@ -161,18 +161,23 @@
     auto_hint: string;
     manual_hint: string;
     effective_hint: string;
-    source: 'auto' | 'manual' | 'unmapped';
+    source: 'auto' | 'manual' | 'unmapped' | 'ignored';
+    ignored: boolean;
   }
   interface PlexmatchModalData {
     item_id: string;
     target_dir: string;
     plexmatch_path: string;
     plexmatch_exists: boolean;
+    plexignore_exists: boolean;
     title: string;
     tmdb_id: number | null;
     imdb_id: string;
     include_episodes: boolean;
     custom_lines: string[];
+    ignored_files: string[];
+    plexignore_custom_lines: string[];
+    plexignore_preview: string;
     entries: PlexmatchEntry[];
     preview: string;
   }
@@ -180,18 +185,23 @@
   let plexmatchModalItem = $state<TrackedItem | null>(null);
   let plexmatchData = $state<PlexmatchModalData | null>(null);
   let plexmatchDraft = $state<Record<string, string>>({});
+  let plexmatchIgnored = $state<Record<string, boolean>>({});
   let plexmatchIncludeEpisodes = $state(true);
   let plexmatchLoading = $state(false);
   let plexmatchSaving = $state(false);
   let plexmatchBatchFolder = $state('__all__');
   let plexmatchBatchStart = $state('SP01');
   let plexmatchShowPreview = $state(true);
+  let plexignoreShowPreview = $state(false);
   let confirmDiscardPlexmatch = $state(false);
 
   const plexmatchIsDirty = $derived.by(() => {
     if (!plexmatchData) return false;
     if (plexmatchIncludeEpisodes !== Boolean(plexmatchData.include_episodes)) return true;
     for (const e of plexmatchData.entries) {
+      const curIgn = Boolean(plexmatchIgnored[e.rel_path]);
+      if (curIgn !== Boolean(e.ignored)) return true;
+      if (curIgn) continue;
       const cur = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
       const orig = (e.effective_hint ?? '').trim().toUpperCase();
       if (cur !== orig) return true;
@@ -217,6 +227,7 @@
     if (plexmatchIncludeEpisodes) {
       const epLines: string[] = [];
       for (const e of plexmatchData.entries) {
+        if (plexmatchIgnored[e.rel_path]) continue;
         const val = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
         if (val) epLines.push(`ep: ${val}: ${e.rel_path}`);
       }
@@ -239,6 +250,28 @@
     return lines.join('\n') + '\n';
   });
 
+  const livePlexignorePreview = $derived.by(() => {
+    if (!plexmatchData) return '';
+    const ignFiles = plexmatchData.entries
+      .filter((e) => Boolean(plexmatchIgnored[e.rel_path]))
+      .map((e) => e.rel_path);
+    const custom = plexmatchData.plexignore_custom_lines ?? [];
+    if (ignFiles.length === 0 && custom.length === 0) return '';
+    const lines: string[] = [];
+    if (ignFiles.length > 0) {
+      lines.push('# --- movarr:ignore:start ---');
+      lines.push('# Managed by Movarr — do not edit inside this block.');
+      lines.push('# Edit ignored files in Movarr WebUI (History -> .plexmatch).');
+      lines.push(...ignFiles);
+      lines.push('# --- movarr:ignore:end ---');
+    }
+    if (custom.length > 0) {
+      if (lines.length > 0) lines.push('');
+      lines.push(...custom);
+    }
+    return lines.join('\n') + '\n';
+  });
+
   function canonicalPlexmatchSlot(raw: string): string {
     const up = raw.trim().toUpperCase();
     const mSp = /^SP(\d{1,3})$/.exec(up);
@@ -255,6 +288,7 @@
     if (!plexmatchData || !plexmatchIncludeEpisodes) return [] as string[];
     const counts = new Map<string, number>();
     for (const e of plexmatchData.entries) {
+      if (plexmatchIgnored[e.rel_path]) continue;
       const val = (plexmatchDraft[e.rel_path] ?? '').trim();
       if (!val) continue;
       const slot = canonicalPlexmatchSlot(val);
@@ -277,8 +311,10 @@
     plexmatchModalItem = it;
     plexmatchData = null;
     plexmatchDraft = {};
+    plexmatchIgnored = {};
     plexmatchLoading = true;
     plexmatchShowPreview = false;
+    plexignoreShowPreview = false;
     plexmatchBatchFolder = '__all__';
     plexmatchBatchStart = 'SP01';
     try {
@@ -292,10 +328,13 @@
       plexmatchData = data as PlexmatchModalData;
       plexmatchIncludeEpisodes = Boolean(plexmatchData.include_episodes ?? true);
       const draft: Record<string, string> = {};
+      const ign: Record<string, boolean> = {};
       for (const e of plexmatchData.entries) {
         draft[e.rel_path] = e.effective_hint;
+        if (e.ignored) ign[e.rel_path] = true;
       }
       plexmatchDraft = draft;
+      plexmatchIgnored = ign;
     } catch (err) {
       ontoast(m.plexmatch_load_failed({ detail: String(err) }));
       plexmatchModalItem = null;
@@ -317,6 +356,7 @@
     const season = mSe ? Number(mSe[1]) : 0;
     const next = { ...plexmatchDraft };
     for (const e of plexmatchData.entries) {
+      if (plexmatchIgnored[e.rel_path]) continue;
       if (plexmatchBatchFolder !== '__all__' && e.dir_group !== plexmatchBatchFolder) continue;
       next[e.rel_path] = mSp
         ? `SP${String(counter).padStart(2, '0')}`
@@ -326,6 +366,33 @@
     plexmatchDraft = next;
   }
 
+  const plexmatchBatchTargets = $derived.by(() => {
+    if (!plexmatchData) return [] as PlexmatchEntry[];
+    return plexmatchData.entries.filter(
+      (e) => plexmatchBatchFolder === '__all__' || e.dir_group === plexmatchBatchFolder,
+    );
+  });
+
+  const plexmatchBatchAllIgnored = $derived.by(() => {
+    const targets = plexmatchBatchTargets;
+    return targets.length > 0 && targets.every((e) => Boolean(plexmatchIgnored[e.rel_path]));
+  });
+
+  function togglePlexmatchBatchIgnore() {
+    const targets = plexmatchBatchTargets;
+    if (targets.length === 0) return;
+    const shouldIgnore = !plexmatchBatchAllIgnored;
+    const next = { ...plexmatchIgnored };
+    for (const e of targets) {
+      if (shouldIgnore) {
+        next[e.rel_path] = true;
+      } else {
+        delete next[e.rel_path];
+      }
+    }
+    plexmatchIgnored = next;
+  }
+
   function resetPlexmatchToAuto() {
     if (!plexmatchData) return;
     const next: Record<string, string> = {};
@@ -333,6 +400,7 @@
       next[e.rel_path] = e.auto_hint;
     }
     plexmatchDraft = next;
+    plexmatchIgnored = {};
   }
 
   async function savePlexmatchModal() {
@@ -341,7 +409,12 @@
     try {
       // Only persist explicit overrides that differ from auto_hint (including explicit empty clears)
       const overrides: Record<string, string> = {};
+      const ignoredFiles: string[] = [];
       for (const e of plexmatchData.entries) {
+        if (plexmatchIgnored[e.rel_path]) {
+          ignoredFiles.push(e.rel_path);
+          continue;
+        }
         const val = (plexmatchDraft[e.rel_path] ?? '').trim();
         if (val !== e.auto_hint) {
           overrides[e.rel_path] = val;
@@ -352,6 +425,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           episodes: overrides,
+          ignored_files: ignoredFiles,
           include_episodes: plexmatchIncludeEpisodes,
           write_file: true,
         }),
@@ -364,17 +438,24 @@
       plexmatchData = {
         ...plexmatchData,
         plexmatch_exists: true,
+        plexignore_exists: Boolean(data.plexignore_exists ?? plexmatchData.plexignore_exists),
         include_episodes: Boolean(data.include_episodes ?? plexmatchIncludeEpisodes),
         custom_lines: data.custom_lines ?? plexmatchData.custom_lines,
+        ignored_files: data.ignored_files ?? ignoredFiles,
+        plexignore_custom_lines: data.plexignore_custom_lines ?? plexmatchData.plexignore_custom_lines,
+        plexignore_preview: data.plexignore_preview ?? plexmatchData.plexignore_preview,
         entries: data.entries ?? plexmatchData.entries,
         preview: data.preview ?? plexmatchData.preview,
       };
       plexmatchIncludeEpisodes = plexmatchData.include_episodes;
       const refreshed: Record<string, string> = {};
+      const refreshedIgn: Record<string, boolean> = {};
       for (const e of plexmatchData.entries) {
         refreshed[e.rel_path] = e.effective_hint;
+        if (e.ignored) refreshedIgn[e.rel_path] = true;
       }
       plexmatchDraft = refreshed;
+      plexmatchIgnored = refreshedIgn;
       ontoast(data.plex_refreshed ? m.plexmatch_saved_refreshed() : m.plexmatch_saved());
       onrefresh();
     } catch (err) {
@@ -1446,6 +1527,9 @@
           <Button variant="secondary" size="xs" onclick={applyPlexmatchBatchFill}>
             {m.plexmatch_batch_fill()}
           </Button>
+          <Button variant="secondary" size="xs" onclick={togglePlexmatchBatchIgnore}>
+            {plexmatchBatchAllIgnored ? m.plexmatch_batch_unignore() : m.plexmatch_batch_ignore()}
+          </Button>
           <div class="ml-auto">
             <Button variant="secondary" size="xs" onclick={resetPlexmatchToAuto}>
               {m.plexmatch_reset_auto()}
@@ -1453,7 +1537,15 @@
           </div>
         </div>
 
-        <p class="px-0.5 text-[11px] text-ink-muted">{m.plexmatch_code_hint()}</p>
+        <div class="rounded-lg border border-line-subtle bg-surface-subtle/60 px-3 py-2 text-[11px] text-ink-muted space-y-1">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{m.plexmatch_fmt_regular()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01</code></span>
+            <span>{m.plexmatch_fmt_multi()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01-E02</code></span>
+            <span>{m.plexmatch_fmt_special()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S00E01</code> / <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">SP01</code></span>
+            <span>{m.plexmatch_fmt_blank()}</span>
+          </div>
+          <div class="text-[10.5px] text-ink-muted/90">{m.plexmatch_fmt_sp_note()}</div>
+        </div>
 
         {#if plexmatchDuplicateSlots.length > 0}
           <div class="rounded-lg border border-warn-ink/20 bg-warn-soft px-3 py-2 text-xs font-medium text-warn-ink">
@@ -1468,16 +1560,20 @@
                 <th class="px-2.5 py-1.5 font-semibold">{m.plexmatch_col_file()}</th>
                 <th class="w-20 px-2 py-1.5 font-semibold">{m.plexmatch_col_source()}</th>
                 <th class="w-32 px-2.5 py-1.5 font-semibold">{m.plexmatch_col_code()}</th>
+                <th class="w-16 px-2 py-1.5 text-center font-semibold" title={m.plexmatch_col_ignore_tip()}>{m.plexmatch_col_ignore()}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-line-subtle">
               {#each plexmatchData.entries as entry (entry.rel_path)}
+                {@const isIgnored = Boolean(plexmatchIgnored[entry.rel_path])}
                 {@const curVal = (plexmatchDraft[entry.rel_path] ?? '').trim()}
-                {@const curSrc = curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped')}
+                {@const curSrc = isIgnored ? 'ignored' : (curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped'))}
                 <tr class="hover:bg-surface-hover">
-                  <td class="break-all px-2.5 py-1.5 font-mono text-[11px] text-ink">{entry.rel_path}</td>
+                  <td class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}>{entry.rel_path}</td>
                   <td class="px-2 py-1.5">
-                    {#if curSrc === 'manual'}
+                    {#if curSrc === 'ignored'}
+                      <Chip variant="neutral" shape="tag">{m.plexmatch_src_ignored()}</Chip>
+                    {:else if curSrc === 'manual'}
                       <Chip variant="accent" shape="tag">{m.plexmatch_src_manual()}</Chip>
                     {:else if curSrc === 'auto'}
                       <Chip variant="success" shape="tag">{m.plexmatch_src_auto()}</Chip>
@@ -1488,6 +1584,7 @@
                   <td class="px-2.5 py-1.5">
                     <input
                       type="text"
+                      disabled={isIgnored}
                       value={plexmatchDraft[entry.rel_path] ?? ''}
                       oninput={(e) => {
                         plexmatchDraft = {
@@ -1496,7 +1593,25 @@
                         };
                       }}
                       placeholder={m.plexmatch_code_empty_placeholder()}
-                      class="field-input h-7 w-full py-0 font-mono text-xs"
+                      class="field-input h-7 w-full py-0 font-mono text-xs disabled:opacity-45"
+                    />
+                  </td>
+                  <td class="px-2 py-1.5 text-center">
+                    <input
+                      type="checkbox"
+                      checked={isIgnored}
+                      title={m.plexmatch_col_ignore_tip()}
+                      onchange={(e) => {
+                        const checked = (e.currentTarget as HTMLInputElement).checked;
+                        const next = { ...plexmatchIgnored };
+                        if (checked) {
+                          next[entry.rel_path] = true;
+                        } else {
+                          delete next[entry.rel_path];
+                        }
+                        plexmatchIgnored = next;
+                      }}
+                      class="cursor-pointer accent-accent"
                     />
                   </td>
                 </tr>
@@ -1520,6 +1635,23 @@
           <pre class="max-h-48 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{livePlexmatchPreview}</pre>
         {/if}
       </div>
+
+      {#if livePlexignorePreview}
+        <div class="rounded-lg border border-line-subtle bg-surface-subtle">
+          <button
+            type="button"
+            onclick={() => { plexignoreShowPreview = !plexignoreShowPreview; }}
+            class="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs font-medium text-ink-secondary hover:text-ink"
+          >
+            <span>{m.plexmatch_ignore_preview_toggle()}</span>
+            <span>{plexignoreShowPreview ? '▲' : '▼'}</span>
+          </button>
+          {#if plexignoreShowPreview}
+            <pre class="max-h-40 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{livePlexignorePreview}</pre>
+          {/if}
+        </div>
+        <p class="px-0.5 text-[11px] text-ink-muted">{m.plexmatch_ignore_dance_hint()}</p>
+      {/if}
     </div>
   {/if}
   {#snippet actions()}

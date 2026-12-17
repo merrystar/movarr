@@ -594,6 +594,100 @@ class TestConfigAndIntegrations(unittest.TestCase):
                 self.assertEqual(st.ai_retry_delay_sec, AI_RETRY_DELAY_DEFAULT)
                 self.assertEqual(st.ai_max_retries, AI_MAX_RETRIES_DEFAULT)
 
+    def test_plexmatch_natural_sort_space_episodes_and_plexignore(self) -> None:
+        from movarr.core.media_meta import read_meta, record_folder_source, set_plexmatch_episodes
+        from movarr.core.plexmatch import (
+            build_episode_mapping_entries,
+            build_plexmatch_content,
+            detect_episode_hint,
+            scan_folder_video_files,
+            sync_plexignore_file,
+        )
+
+        # Case 1: Space-separated episode numbers (with bracketed tag or end of stem)
+        self.assertEqual(
+            detect_episode_hint("[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC].mkv"),
+            "S01E01",
+        )
+        self.assertEqual(detect_episode_hint("Kemono Friends 12.mkv"), "S01E12")
+        self.assertEqual(detect_episode_hint("Season 2/Kemono Friends 03 [1080p].mkv"), "S02E03")
+        # Specials / extras must still NOT be auto-guessed as regular episodes
+        self.assertEqual(detect_episode_hint("[Beatrice-Raws] Kemono Friends SP1 [BDRip].mkv"), "")
+        self.assertEqual(detect_episode_hint("Kemono Friends 2017 [BDRip].mkv"), "")
+
+        with tempfile.TemporaryDirectory() as td:
+            show_dir = Path(td) / "Kemono Friends"
+            show_dir.mkdir()
+            # Create files that test natural sort (SP1, SP2, SP10, SP11) + space-num + trailing subtitle context
+            files = [
+                "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC].mkv",
+                "[Beatrice-Raws] Kemono Friends 02 [BDRip 1920x1080 x264 FLAC].mkv",
+                "Kemono Friends 03 Savanna.mkv",
+                "Kemono Friends 04 Jungle.mkv",
+                "SP/SP1.mkv",
+                "SP/SP2.mkv",
+                "SP/SP10.mkv",
+                "SP/SP11.mkv",
+            ]
+            for rel in files:
+                fp = show_dir / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(b"0")
+
+            # Case 2: Natural sort orders SP1, SP2, SP10, SP11 properly
+            scanned = scan_folder_video_files(show_dir)
+            sp_only = [p for p in scanned if p.startswith("SP/")]
+            self.assertEqual(sp_only, ["SP/SP1.mkv", "SP/SP2.mkv", "SP/SP10.mkv", "SP/SP11.mkv"])
+
+            # Case 3: Folder-context detection picks up trailing-subtitle space-delimited episodes
+            entries = build_episode_mapping_entries(show_dir)
+            by_rel = {e["rel_path"]: e for e in entries}
+            self.assertEqual(by_rel[files[0]]["effective_hint"], "S01E01")
+            self.assertEqual(by_rel[files[1]]["effective_hint"], "S01E02")
+            self.assertEqual(by_rel["Kemono Friends 03 Savanna.mkv"]["effective_hint"], "S01E03")
+            self.assertEqual(by_rel["Kemono Friends 04 Jungle.mkv"]["effective_hint"], "S01E04")
+            self.assertEqual(by_rel["SP/SP1.mkv"]["effective_hint"], "")
+
+            # Case 4: .plexignore persistence, exclusion from .plexmatch, custom line preservation, and cleanup
+            (show_dir / ".plexignore").write_text("# user rule\n*Sample*\n", encoding="utf-8")
+            set_plexmatch_episodes(show_dir, {}, include_episodes=True, ignored_files=["SP/SP1.mkv", "SP/SP10.mkv"])
+            self.assertEqual((read_meta(show_dir) or {}).get("plexignore_files"), ["SP/SP1.mkv", "SP/SP10.mkv"])
+            # record_folder_source must preserve plexignore_files
+            record_folder_source(
+                show_dir,
+                source_name="Kemono Friends",
+                is_file=False,
+                move_backend="local",
+                title="Kemono Friends",
+                tmdb_id=69288,
+            )
+            self.assertEqual((read_meta(show_dir) or {}).get("plexignore_files"), ["SP/SP1.mkv", "SP/SP10.mkv"])
+
+            status = sync_plexignore_file(show_dir, ["SP/SP1.mkv", "SP/SP10.mkv"])
+            self.assertEqual(status, "written")
+            pi_text = (show_dir / ".plexignore").read_text(encoding="utf-8")
+            self.assertIn("SP/SP1.mkv", pi_text)
+            self.assertIn("SP/SP10.mkv", pi_text)
+            self.assertIn("*Sample*", pi_text)
+
+            entries_after = build_episode_mapping_entries(show_dir)
+            by_rel_after = {e["rel_path"]: e for e in entries_after}
+            self.assertTrue(by_rel_after["SP/SP1.mkv"]["ignored"])
+            self.assertEqual(by_rel_after["SP/SP1.mkv"]["source"], "ignored")
+            pm_content = build_plexmatch_content(title="Kemono Friends", tmdb_id=69288, episode_entries=entries_after)
+            self.assertNotIn("SP/SP1.mkv", pm_content)
+            self.assertIn("ep: S01E01: [Beatrice-Raws] Kemono Friends 01", pm_content)
+
+            # Clearing ignored files keeps custom lines; removing custom lines deletes .plexignore
+            self.assertEqual(sync_plexignore_file(show_dir, []), "written")
+            pi_text_only_custom = (show_dir / ".plexignore").read_text(encoding="utf-8")
+            self.assertNotIn("SP/SP1.mkv", pi_text_only_custom)
+            self.assertIn("*Sample*", pi_text_only_custom)
+
+            (show_dir / ".plexignore").write_text("", encoding="utf-8")
+            self.assertEqual(sync_plexignore_file(show_dir, []), "removed")
+            self.assertFalse((show_dir / ".plexignore").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

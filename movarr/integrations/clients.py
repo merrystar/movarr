@@ -41,11 +41,16 @@ def write_plexmatch_if_needed(
     video_exts: set[str] | frozenset[str] | None = None,
 ) -> bool:
     """Create (or safely merge when overwrite=True) a .plexmatch file inside a media folder."""
-    from ..core.plexmatch import build_episode_mapping_entries, build_plexmatch_content
+    from ..core.media_meta import read_meta
+    from ..core.plexmatch import build_episode_mapping_entries, build_plexmatch_content, sync_plexignore_file
 
     clean_imdb = str(imdb_id or "").strip()
     if (not tmdb_id and not clean_imdb) or not title or not target_dir.is_dir():
         return False
+    meta_dict = read_meta(target_dir) or {}
+    raw_ignored = meta_dict.get("plexignore_files")
+    if isinstance(raw_ignored, list) and (raw_ignored or (target_dir / ".plexignore").is_file()):
+        sync_plexignore_file(target_dir, [str(p) for p in raw_ignored], dry_run=dry_run)
     pm_path = target_dir / ".plexmatch"
     existing_content = ""
     if pm_path.exists():

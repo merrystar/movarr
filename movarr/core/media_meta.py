@@ -352,6 +352,8 @@ def record_folder_source(
         payload["plexmatch_episodes"] = dict(existing["plexmatch_episodes"])
     if isinstance(existing.get("plexmatch_include_episodes"), bool):
         payload["plexmatch_include_episodes"] = existing["plexmatch_include_episodes"]
+    if isinstance(existing.get("plexignore_files"), list) and existing["plexignore_files"]:
+        payload["plexignore_files"] = list(existing["plexignore_files"])
     return _write_json_atomic(folder / MOVARR_META_FILENAME, payload)
 
 
@@ -360,8 +362,9 @@ def set_plexmatch_episodes(
     episodes: dict[str, str],
     *,
     include_episodes: bool | None = None,
+    ignored_files: list[str] | None = None,
 ) -> bool:
-    """Persist user-defined .plexmatch episode overrides and toggle inside <folder>/.movarr.json."""
+    """Persist user-defined .plexmatch episode overrides, toggle, and .plexignore files inside <folder>/.movarr.json."""
     existing = read_meta(folder) or {"version": 1}
     cleaned: dict[str, str] = {}
     for k, v in episodes.items():
@@ -374,6 +377,12 @@ def set_plexmatch_episodes(
         existing.pop("plexmatch_episodes", None)
     if include_episodes is not None:
         existing["plexmatch_include_episodes"] = bool(include_episodes)
+    if ignored_files is not None:
+        cleaned_ign = sorted({str(p).replace("\\", "/").strip("/") for p in ignored_files if str(p).replace("\\", "/").strip("/")})
+        if cleaned_ign:
+            existing["plexignore_files"] = cleaned_ign
+        else:
+            existing.pop("plexignore_files", None)
     return _write_json_atomic(folder / MOVARR_META_FILENAME, existing)
 
 
