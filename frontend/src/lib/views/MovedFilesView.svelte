@@ -154,6 +154,145 @@
   let confirmBulkDelete = $state(false);
   let confirmBulkUndo = $state(false);
   let confirmSingleDelete = $state<TrackedItem | null>(null);
+
+  interface PlexmatchEntry {
+    rel_path: string;
+    dir_group: string;
+    auto_hint: string;
+    manual_hint: string;
+    effective_hint: string;
+    source: 'auto' | 'manual' | 'unmapped';
+  }
+  interface PlexmatchModalData {
+    item_id: string;
+    target_dir: string;
+    plexmatch_path: string;
+    plexmatch_exists: boolean;
+    title: string;
+    tmdb_id: number | null;
+    imdb_id: string;
+    entries: PlexmatchEntry[];
+    preview: string;
+  }
+
+  let plexmatchModalItem = $state<TrackedItem | null>(null);
+  let plexmatchData = $state<PlexmatchModalData | null>(null);
+  let plexmatchDraft = $state<Record<string, string>>({});
+  let plexmatchLoading = $state(false);
+  let plexmatchSaving = $state(false);
+  let plexmatchBatchFolder = $state('__all__');
+  let plexmatchBatchStart = $state('SP01');
+  let plexmatchShowPreview = $state(false);
+
+  const plexmatchDirGroups = $derived.by(() => {
+    const groups = new Set<string>();
+    for (const e of plexmatchData?.entries ?? []) {
+      groups.add(e.dir_group || '');
+    }
+    return Array.from(groups).sort((a, b) => a.localeCompare(b));
+  });
+
+  async function openPlexmatchModal(it: TrackedItem) {
+    plexmatchModalItem = it;
+    plexmatchData = null;
+    plexmatchDraft = {};
+    plexmatchLoading = true;
+    plexmatchShowPreview = false;
+    plexmatchBatchFolder = '__all__';
+    plexmatchBatchStart = 'SP01';
+    try {
+      const res = await fetch(`/api/items/${encodeURIComponent(it.id)}/plexmatch`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        ontoast(m.plexmatch_load_failed({ detail: data.detail || String(res.status) }));
+        plexmatchModalItem = null;
+        return;
+      }
+      plexmatchData = data as PlexmatchModalData;
+      const draft: Record<string, string> = {};
+      for (const e of plexmatchData.entries) {
+        draft[e.rel_path] = e.effective_hint;
+      }
+      plexmatchDraft = draft;
+    } catch (err) {
+      ontoast(m.plexmatch_load_failed({ detail: String(err) }));
+      plexmatchModalItem = null;
+    } finally {
+      plexmatchLoading = false;
+    }
+  }
+
+  function applyPlexmatchBatchFill() {
+    if (!plexmatchData) return;
+    const raw = plexmatchBatchStart.trim().toUpperCase();
+    const mSp = /^SP(\d{1,3})$/.exec(raw);
+    const mSe = /^S(\d{1,2})E(\d{1,3})$/.exec(raw);
+    if (!mSp && !mSe) {
+      ontoast(m.plexmatch_invalid_start());
+      return;
+    }
+    let counter = mSp ? Number(mSp[1]) : Number(mSe![2]);
+    const season = mSe ? Number(mSe[1]) : 0;
+    const next = { ...plexmatchDraft };
+    for (const e of plexmatchData.entries) {
+      if (plexmatchBatchFolder !== '__all__' && e.dir_group !== plexmatchBatchFolder) continue;
+      next[e.rel_path] = mSp
+        ? `SP${String(counter).padStart(2, '0')}`
+        : `S${String(season).padStart(2, '0')}E${String(counter).padStart(2, '0')}`;
+      counter += 1;
+    }
+    plexmatchDraft = next;
+  }
+
+  function resetPlexmatchToAuto() {
+    if (!plexmatchData) return;
+    const next: Record<string, string> = {};
+    for (const e of plexmatchData.entries) {
+      next[e.rel_path] = e.auto_hint;
+    }
+    plexmatchDraft = next;
+  }
+
+  async function savePlexmatchModal() {
+    if (!plexmatchModalItem || !plexmatchData) return;
+    plexmatchSaving = true;
+    try {
+      // Only persist explicit overrides that differ from auto_hint (including explicit empty clears)
+      const overrides: Record<string, string> = {};
+      for (const e of plexmatchData.entries) {
+        const val = (plexmatchDraft[e.rel_path] ?? '').trim();
+        if (val !== e.auto_hint) {
+          overrides[e.rel_path] = val;
+        }
+      }
+      const res = await fetch(`/api/items/${encodeURIComponent(plexmatchModalItem.id)}/plexmatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ episodes: overrides, write_file: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        ontoast(m.plexmatch_save_failed({ detail: data.detail || String(res.status) }));
+        return;
+      }
+      plexmatchData = {
+        ...plexmatchData,
+        plexmatch_exists: true,
+        entries: data.entries ?? plexmatchData.entries,
+        preview: data.preview ?? plexmatchData.preview,
+      };
+      const refreshed: Record<string, string> = {};
+      for (const e of plexmatchData.entries) {
+        refreshed[e.rel_path] = e.effective_hint;
+      }
+      plexmatchDraft = refreshed;
+      ontoast(m.plexmatch_saved());
+    } catch (err) {
+      ontoast(m.plexmatch_save_failed({ detail: String(err) }));
+    } finally {
+      plexmatchSaving = false;
+    }
+  }
   let confirmUndoItem = $state<TrackedItem | null>(null);
   let lastPointerShift = false;
 
@@ -930,6 +1069,17 @@
                       {m.action_reclassify()}
                     </Button>
                     {#if it.status === 'moved'}
+                      {#if it.can_edit_plexmatch}
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={busyIds[it.id]}
+                          onclick={() => openPlexmatchModal(it)}
+                          title={m.plexmatch_btn_tip()}
+                        >
+                          {m.plexmatch_btn()}
+                        </Button>
+                      {/if}
                       <Button
                         variant="secondary"
                         size="xs"
@@ -1140,6 +1290,131 @@
     </Button>
     <Button variant="primary" disabled={bulkBusy} onclick={() => runBulkAction('undo')}>
       {bulkBusy ? m.bulk_processing() : m.action_undo()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={plexmatchModalItem !== null}
+  title={m.plexmatch_modal_title()}
+  maxWidth="max-w-3xl"
+  onclose={() => { if (!plexmatchSaving) plexmatchModalItem = null; }}
+>
+  {#if plexmatchLoading}
+    <p class="py-6 text-center text-xs text-ink-muted">{m.plexmatch_loading()}</p>
+  {:else if plexmatchData}
+    <div class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface-subtle px-3 py-2 text-xs">
+        <div class="min-w-0">
+          <div class="font-semibold text-ink">
+            {plexmatchData.title}
+            {#if plexmatchData.tmdb_id}
+              <span class="ml-1.5 font-mono text-[11px] font-normal text-ink-muted">tmdb:{plexmatchData.tmdb_id}</span>
+            {/if}
+            {#if plexmatchData.imdb_id}
+              <span class="ml-1.5 font-mono text-[11px] font-normal text-ink-muted">{plexmatchData.imdb_id}</span>
+            {/if}
+          </div>
+          <div class="truncate font-mono text-[11px] text-ink-muted">{plexmatchData.plexmatch_path}</div>
+        </div>
+        <Button variant="secondary" size="xs" onclick={resetPlexmatchToAuto}>
+          {m.plexmatch_reset_auto()}
+        </Button>
+      </div>
+
+      {#if plexmatchData.entries.length === 0}
+        <p class="py-4 text-center text-xs text-ink-muted">{m.plexmatch_empty()}</p>
+      {:else}
+        <div class="flex flex-wrap items-end gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
+          <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
+            <span>{m.plexmatch_batch_folder()}</span>
+            <select bind:value={plexmatchBatchFolder} class="field-select h-7 py-0 text-xs">
+              <option value="__all__">All ({plexmatchData.entries.length})</option>
+              {#each plexmatchDirGroups as grp (grp)}
+                <option value={grp}>{grp || m.plexmatch_root_folder()}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
+            <span>{m.plexmatch_batch_start()}</span>
+            <input
+              type="text"
+              bind:value={plexmatchBatchStart}
+              placeholder="SP01"
+              class="field-input h-7 w-24 py-0 font-mono text-xs"
+            />
+          </label>
+          <Button variant="secondary" size="xs" onclick={applyPlexmatchBatchFill}>
+            {m.plexmatch_batch_fill()}
+          </Button>
+        </div>
+
+        <div class="max-h-72 overflow-y-auto rounded-lg border border-line-subtle">
+          <table class="w-full text-left text-xs">
+            <thead class="sticky top-0 bg-surface-subtle text-[11px] text-ink-muted">
+              <tr>
+                <th class="px-2.5 py-1.5 font-semibold">{m.plexmatch_col_file()}</th>
+                <th class="w-20 px-2 py-1.5 font-semibold">{m.plexmatch_col_source()}</th>
+                <th class="w-32 px-2.5 py-1.5 font-semibold">{m.plexmatch_col_code()}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line-subtle">
+              {#each plexmatchData.entries as entry (entry.rel_path)}
+                {@const curVal = (plexmatchDraft[entry.rel_path] ?? '').trim()}
+                {@const curSrc = curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped')}
+                <tr class="hover:bg-surface-hover">
+                  <td class="break-all px-2.5 py-1.5 font-mono text-[11px] text-ink">{entry.rel_path}</td>
+                  <td class="px-2 py-1.5">
+                    {#if curSrc === 'manual'}
+                      <span class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">{m.plexmatch_src_manual()}</span>
+                    {:else if curSrc === 'auto'}
+                      <span class="rounded bg-success-soft px-1.5 py-0.5 text-[10px] font-semibold text-success-ink">{m.plexmatch_src_auto()}</span>
+                    {:else}
+                      <span class="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn-ink">{m.plexmatch_src_unmapped()}</span>
+                    {/if}
+                  </td>
+                  <td class="px-2.5 py-1.5">
+                    <input
+                      type="text"
+                      value={plexmatchDraft[entry.rel_path] ?? ''}
+                      oninput={(e) => {
+                        plexmatchDraft = {
+                          ...plexmatchDraft,
+                          [entry.rel_path]: (e.currentTarget as HTMLInputElement).value,
+                        };
+                      }}
+                      placeholder="S01E01 / SP01"
+                      class="field-input h-7 w-full py-0 font-mono text-xs"
+                    />
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+
+      <div class="rounded-lg border border-line-subtle bg-surface-subtle">
+        <button
+          type="button"
+          onclick={() => { plexmatchShowPreview = !plexmatchShowPreview; }}
+          class="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs font-medium text-ink-secondary hover:text-ink"
+        >
+          <span>{m.plexmatch_preview_toggle()}</span>
+          <span>{plexmatchShowPreview ? '▲' : '▼'}</span>
+        </button>
+        {#if plexmatchShowPreview}
+          <pre class="max-h-48 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{plexmatchData.preview}</pre>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#snippet actions()}
+    <Button variant="secondary" disabled={plexmatchSaving} onclick={() => { plexmatchModalItem = null; }}>
+      {m.btn_cancel()}
+    </Button>
+    <Button variant="primary" disabled={plexmatchLoading || plexmatchSaving || !plexmatchData} onclick={savePlexmatchModal}>
+      {plexmatchSaving ? m.plexmatch_saving() : m.plexmatch_save_btn()}
     </Button>
   {/snippet}
 </Modal>

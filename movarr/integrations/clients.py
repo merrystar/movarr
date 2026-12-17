@@ -37,20 +37,39 @@ def write_plexmatch_if_needed(
     dry_run: bool = False,
     imdb_id: str | None = None,
     overwrite: bool = False,
+    include_episodes: bool = False,
+    video_exts: set[str] | frozenset[str] | None = None,
 ) -> bool:
-    """Create (or overwrite when overwrite=True) a .plexmatch file inside a media folder."""
+    """Create (or safely merge when overwrite=True) a .plexmatch file inside a media folder."""
+    from ..core.plexmatch import build_episode_mapping_entries, build_plexmatch_content
+
     clean_imdb = str(imdb_id or "").strip()
     if (not tmdb_id and not clean_imdb) or not title or not target_dir.is_dir():
         return False
     pm_path = target_dir / ".plexmatch"
-    if pm_path.exists() and not overwrite:
+    existing_content = ""
+    if pm_path.exists():
+        if not overwrite:
+            return False
+        try:
+            existing_content = pm_path.read_text(encoding="utf-8")
+        except OSError:
+            existing_content = ""
+
+    episode_entries = (
+        build_episode_mapping_entries(target_dir, video_exts=video_exts)
+        if include_episodes
+        else []
+    )
+    content = build_plexmatch_content(
+        title=title,
+        tmdb_id=tmdb_id,
+        imdb_id=clean_imdb,
+        episode_entries=episode_entries,
+        existing_content=existing_content,
+    )
+    if pm_path.exists() and existing_content == content:
         return False
-    lines = [f"title: {title}"]
-    if tmdb_id:
-        lines.append(f"tmdbid: {tmdb_id}")
-    if clean_imdb:
-        lines.append(f"imdbid: {clean_imdb}")
-    content = "\n".join(lines) + "\n"
     id_desc = f"tmdbid={tmdb_id}" if tmdb_id else f"imdbid={clean_imdb}"
     if dry_run:
         log.info("[PLEXMATCH-PLAN] %s (%s)", pm_path, id_desc)

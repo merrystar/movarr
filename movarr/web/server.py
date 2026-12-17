@@ -92,6 +92,12 @@ from ..core.media_meta import (
     read_item_meta,
     read_meta,
     resolve_moved_item_category,
+    set_plexmatch_episodes,
+)
+from ..core.plexmatch import (
+    build_episode_mapping_entries,
+    build_plexmatch_content,
+    normalize_episode_hint,
 )
 from ..core.config import Config, SecretStore, SettingsStore, has_dot_path_segments
 from ..core.parser import list_all_countries, list_all_languages
@@ -993,6 +999,7 @@ def create_fastapi_app(
                 reorg_cat_id = ""
                 incomplete_meta = False
                 unmatched_meta = False
+                can_edit_plexmatch = False
                 if st == "moved" and exists_in_media:
                     dst_path = Path(dst_raw)
                     meta, _, _ = read_item_meta(dst_path, real_name, is_dir=is_dir)
@@ -1002,6 +1009,11 @@ def create_fastapi_app(
                         categories_snapshot,
                         preloaded_meta=meta,
                         is_dir_hint=is_dir,
+                    )
+                    can_edit_plexmatch = bool(
+                        is_dir
+                        and owner_cat is not None
+                        and bool(owner_cat.write_plexmatch)
                     )
                     incomplete_meta = is_meta_incomplete(
                         rec,
@@ -1052,6 +1064,7 @@ def create_fastapi_app(
                     "reorganize_category_id": reorg_cat_id,
                     "incomplete_meta": incomplete_meta,
                     "unmatched_meta": unmatched_meta,
+                    "can_edit_plexmatch": can_edit_plexmatch,
                 })
             return out
 
@@ -1078,6 +1091,130 @@ def create_fastapi_app(
         if on_download_added:
             on_download_added()
         return {"ok": True, "detail": detail}
+
+    @app.get("/api/items/{item_id}/plexmatch", tags=["Items"], summary="Inspect .plexmatch Episode Mappings", responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def get_item_plexmatch(item_id: str) -> dict[str, Any]:
+        iid = item_id.strip()
+        rec = state.get_by_id(iid)
+        if not rec or rec.get("status") != "moved":
+            raise HTTPException(status_code=404, detail="Moved item not found")
+        dst_raw = str(rec.get("dst_path") or "").strip()
+        dst_path = Path(dst_raw) if dst_raw else None
+        if not dst_path or not dst_path.is_dir():
+            raise HTTPException(status_code=400, detail="Item destination is not an accessible directory")
+
+        def _inspect() -> dict[str, Any]:
+            meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
+            target_dir = meta_dir if (in_parent and meta_dir.is_dir()) else dst_path
+            meta_dict = meta or {}
+            title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
+            tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
+            imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
+            entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            pm_path = target_dir / ".plexmatch"
+            existing_text = ""
+            if pm_path.is_file():
+                try:
+                    existing_text = pm_path.read_text(encoding="utf-8")
+                except OSError:
+                    existing_text = ""
+            preview = build_plexmatch_content(
+                title=title,
+                tmdb_id=int(tmdb_id) if tmdb_id else None,
+                imdb_id=imdb_id,
+                episode_entries=entries,
+                existing_content=existing_text,
+            )
+            try:
+                rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
+            except ValueError:
+                rel_dir = str(target_dir)
+            return {
+                "ok": True,
+                "item_id": iid,
+                "target_dir": rel_dir,
+                "plexmatch_path": f"{rel_dir}/.plexmatch",
+                "plexmatch_exists": pm_path.is_file(),
+                "title": title,
+                "tmdb_id": int(tmdb_id) if tmdb_id else None,
+                "imdb_id": imdb_id,
+                "entries": entries,
+                "preview": preview,
+            }
+
+        return await asyncio.to_thread(_inspect)
+
+    @app.post("/api/items/{item_id}/plexmatch", tags=["Items"], summary="Save .plexmatch Episode Mappings", responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def save_item_plexmatch(item_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        iid = item_id.strip()
+        rec = state.get_by_id(iid)
+        if not rec or rec.get("status") != "moved":
+            raise HTTPException(status_code=404, detail="Moved item not found")
+        dst_raw = str(rec.get("dst_path") or "").strip()
+        dst_path = Path(dst_raw) if dst_raw else None
+        if not dst_path or not dst_path.is_dir():
+            raise HTTPException(status_code=400, detail="Item destination is not an accessible directory")
+
+        raw_episodes = body.get("episodes") if isinstance(body, dict) else None
+        if not isinstance(raw_episodes, dict):
+            raise HTTPException(status_code=400, detail="episodes object is required")
+        write_file = bool(body.get("write_file", True))
+
+        # Validate every non-empty episode code before touching disk
+        validated: dict[str, str] = {}
+        for k, v in raw_episodes.items():
+            rel = str(k).replace("\\", "/").strip("/")
+            if not rel:
+                continue
+            raw_code = str(v or "").strip()
+            if not raw_code:
+                validated[rel] = ""
+                continue
+            norm_code = normalize_episode_hint(raw_code)
+            if not norm_code:
+                raise HTTPException(status_code=400, detail=f"Invalid episode code '{raw_code}' for {rel} (use e.g. S01E02 or SP01)")
+            validated[rel] = norm_code
+
+        def _save() -> dict[str, Any]:
+            from ..integrations import write_plexmatch_if_needed
+
+            meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
+            target_dir = meta_dir if (in_parent and meta_dir.is_dir()) else dst_path
+            meta_dict = meta or {}
+            title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
+            tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
+            imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
+
+            set_plexmatch_episodes(target_dir, validated)
+            wrote = False
+            if write_file and title and (tmdb_id or imdb_id):
+                wrote = write_plexmatch_if_needed(
+                    target_dir,
+                    title,
+                    int(tmdb_id) if tmdb_id else None,
+                    imdb_id=imdb_id,
+                    overwrite=True,
+                    include_episodes=True,
+                    video_exts=settings.video_extensions,
+                )
+            entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            pm_path = target_dir / ".plexmatch"
+            existing_text = pm_path.read_text(encoding="utf-8") if pm_path.is_file() else ""
+            preview = build_plexmatch_content(
+                title=title,
+                tmdb_id=int(tmdb_id) if tmdb_id else None,
+                imdb_id=imdb_id,
+                episode_entries=entries,
+                existing_content=existing_text,
+            )
+            return {
+                "ok": True,
+                "wrote": wrote,
+                "entries": entries,
+                "preview": preview,
+            }
+
+        return await asyncio.to_thread(_save)
 
     @app.delete("/api/items/{item_id}", tags=["Items"], summary="Delete Tracked Item Record", response_model=OkResponse, responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
     async def delete_item_record(item_id: str) -> dict[str, Any]:

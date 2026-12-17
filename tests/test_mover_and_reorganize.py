@@ -1431,6 +1431,71 @@ class TestMoverAndReorganize(unittest.TestCase):
             self.assertTrue(migrated.wrap_single_files)
             self.assertEqual(migrated.folder_mode, "rename")
 
+    def test_plexmatch_episode_mapping_auto_manual_and_custom_preservation(self) -> None:
+        from movarr.core.media_meta import set_plexmatch_episodes
+        from movarr.core.plexmatch import (
+            MANAGED_EPISODES_END,
+            MANAGED_EPISODES_START,
+            build_episode_mapping_entries,
+            detect_episode_hint,
+        )
+        from movarr.integrations.clients import write_plexmatch_if_needed
+
+        # 1) Auto-detection handles standard episodes and never guesses specials/OVAs/S shorts
+        self.assertEqual(detect_episode_hint("[ReinForce] Himouto! Umaru-chan - 01 (BDRip 1920x1080).mkv"), "S01E01")
+        self.assertEqual(detect_episode_hint("Season 02/Show - 05.mkv"), "S02E05")
+        self.assertEqual(detect_episode_hint("Black.Mirror.S03E04.1080p.mkv"), "S03E04")
+        self.assertEqual(detect_episode_hint("S/Himouto! Umaru-chan S - 01.mkv"), "")
+        self.assertEqual(detect_episode_hint("OVA/Himouto! Umaru-chan - OAD 01.mkv"), "")
+        self.assertEqual(detect_episode_hint("Extras/NCOP01.mkv"), "")
+
+        with tempfile.TemporaryDirectory() as td:
+            show_dir = Path(td) / "Himouto! Umaru-chan (2015)"
+            (show_dir / "S").mkdir(parents=True)
+            (show_dir / "OVA").mkdir(parents=True)
+            (show_dir / "[ReinForce] Himouto! Umaru-chan - 01.mkv").write_bytes(b"ep1")
+            (show_dir / "[ReinForce] Himouto! Umaru-chan - 12.mkv").write_bytes(b"ep12")
+            for i in range(1, 13):
+                (show_dir / "S" / f"Himouto! Umaru-chan S - {i:02d}.mkv").write_bytes(b"short")
+            (show_dir / "OVA" / "Himouto! Umaru-chan - OVA 01.mkv").write_bytes(b"ova1")
+            (show_dir / "OVA" / "Himouto! Umaru-chan - OVA 02.mkv").write_bytes(b"ova2")
+
+            # Pre-existing manual custom line in .plexmatch must survive updates
+            (show_dir / ".plexmatch").write_text(
+                "title: Himouto! Umaru-chan\ntmdbid: 63225\ntvdbid: 295648\n",
+                encoding="utf-8",
+            )
+
+            # Map S shorts -> SP01..SP12 and OVAs -> SP13..SP14
+            overrides = {f"S/Himouto! Umaru-chan S - {i:02d}.mkv": f"SP{i:02d}" for i in range(1, 13)}
+            overrides["OVA/Himouto! Umaru-chan - OVA 01.mkv"] = "SP13"
+            overrides["OVA/Himouto! Umaru-chan - OVA 02.mkv"] = "SP14"
+            set_plexmatch_episodes(show_dir, overrides)
+
+            entries = build_episode_mapping_entries(show_dir)
+            by_rel = {e["rel_path"]: e for e in entries}
+            self.assertEqual(by_rel["[ReinForce] Himouto! Umaru-chan - 01.mkv"]["effective_hint"], "S01E01")
+            self.assertEqual(by_rel["[ReinForce] Himouto! Umaru-chan - 01.mkv"]["source"], "auto")
+            self.assertEqual(by_rel["S/Himouto! Umaru-chan S - 12.mkv"]["effective_hint"], "SP12")
+            self.assertEqual(by_rel["S/Himouto! Umaru-chan S - 12.mkv"]["source"], "manual")
+            self.assertEqual(by_rel["OVA/Himouto! Umaru-chan - OVA 02.mkv"]["effective_hint"], "SP14")
+
+            wrote = write_plexmatch_if_needed(
+                show_dir,
+                "Himouto! Umaru-chan",
+                63225,
+                overwrite=True,
+                include_episodes=True,
+            )
+            self.assertTrue(wrote)
+            pm_text = (show_dir / ".plexmatch").read_text(encoding="utf-8")
+            self.assertIn("tvdbid: 295648", pm_text)
+            self.assertIn(MANAGED_EPISODES_START, pm_text)
+            self.assertIn(MANAGED_EPISODES_END, pm_text)
+            self.assertIn("ep: S01E01: [ReinForce] Himouto! Umaru-chan - 01.mkv", pm_text)
+            self.assertIn("ep: SP01: S/Himouto! Umaru-chan S - 01.mkv", pm_text)
+            self.assertIn("ep: SP14: OVA/Himouto! Umaru-chan - OVA 02.mkv", pm_text)
+
 
 if __name__ == "__main__":
     unittest.main()

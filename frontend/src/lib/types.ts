@@ -182,6 +182,7 @@ export interface TrackedItem {
   reorganize_category_id?: string;
   incomplete_meta?: boolean;
   unmatched_meta?: boolean;
+  can_edit_plexmatch?: boolean;
 }
 
 export interface DownloadBackendInfo {

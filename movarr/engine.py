@@ -698,6 +698,9 @@ class MovarrEngine:
                     matched_title,
                     tmdb_id,
                     imdb_id=imdb_id,
+                    overwrite=bool(move_res.wrapped_folder),
+                    include_episodes=(media_type == "tv"),
+                    video_exts=self.settings.video_extensions,
                 )
 
             # Persist DB state immediately after move succeeds so external API failures never cause duplicate moves

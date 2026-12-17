@@ -345,10 +345,27 @@ def record_folder_source(
     }
     if incomplete:
         payload["incomplete"] = True
-    # Preserve loose-file map if somehow co-located
+    # Preserve loose-file map and user-defined .plexmatch episode overrides
     if isinstance(existing.get("files"), dict) and existing["files"]:
         payload["files"] = existing["files"]
+    if isinstance(existing.get("plexmatch_episodes"), dict) and existing["plexmatch_episodes"]:
+        payload["plexmatch_episodes"] = dict(existing["plexmatch_episodes"])
     return _write_json_atomic(folder / MOVARR_META_FILENAME, payload)
+
+
+def set_plexmatch_episodes(folder: Path, episodes: dict[str, str]) -> bool:
+    """Persist user-defined .plexmatch episode overrides inside <folder>/.movarr.json."""
+    existing = read_meta(folder) or {"version": 1}
+    cleaned: dict[str, str] = {}
+    for k, v in episodes.items():
+        rk = str(k).replace("\\", "/").strip("/")
+        if rk:
+            cleaned[rk] = str(v or "").strip()
+    if cleaned:
+        existing["plexmatch_episodes"] = cleaned
+    else:
+        existing.pop("plexmatch_episodes", None)
+    return _write_json_atomic(folder / MOVARR_META_FILENAME, existing)
 
 
 def remove_folder_source(folder: Path, source_name: str) -> tuple[dict[str, Any] | None, int]:
