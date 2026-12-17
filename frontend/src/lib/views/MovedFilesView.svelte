@@ -1349,6 +1349,8 @@
           </Button>
         </div>
 
+        <p class="px-0.5 text-[11px] text-ink-muted">{m.plexmatch_code_hint()}</p>
+
         <div class="max-h-72 overflow-y-auto rounded-lg border border-line-subtle">
           <table class="w-full text-left text-xs">
             <thead class="sticky top-0 bg-surface-subtle text-[11px] text-ink-muted">

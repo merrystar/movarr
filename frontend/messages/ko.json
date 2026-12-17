@@ -723,6 +723,7 @@
   "plexmatch_save_failed": ".plexmatch 저장 실패: {detail}",
   "plexmatch_load_failed": ".plexmatch 정보 불러오기 실패: {detail}",
   "plexmatch_invalid_start": "SP01 또는 S01E01 형식의 시작 코드를 입력해 주세요.",
+  "plexmatch_code_hint": "지원 형식: 정규 회차 S01E01 · 합본 S01E01-E02 · 스페셜/OVA SP01 또는 S00E01 · 빈 칸 = 매핑 제외 (대소문자 무관, 자동 정규화).",
 
   "jobs_status_idle": "대기",
   "jobs_status_running": "실행 중",
