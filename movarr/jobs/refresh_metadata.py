@@ -11,6 +11,7 @@ import aiohttp
 from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
 from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
+    get_source_original_name,
     is_meta_incomplete,
     is_meta_unmatched,
     normalize_origin_country,
@@ -136,7 +137,7 @@ class RefreshMetadataJob(BaseJob):
                     else:
                         parent_meta = read_meta(dst_path.parent) or {}
                         parent_sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
-                        if any(isinstance(s, dict) and s.get("name") == name for s in parent_sources):
+                        if any(get_source_original_name(s) == name for s in parent_sources):
                             prev_meta = parent_meta
                         else:
                             files_map = parent_meta.get("files") if isinstance(parent_meta.get("files"), dict) else {}
@@ -227,7 +228,7 @@ class RefreshMetadataJob(BaseJob):
                         else:
                             parent_meta = read_meta(dst_path.parent) or {}
                             parent_sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
-                            if any(isinstance(s, dict) and s.get("name") == name for s in parent_sources):
+                            if any(get_source_original_name(s) == name for s in parent_sources):
                                 record_folder_source(
                                     dst_path.parent,
                                     source_name=name,

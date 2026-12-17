@@ -10,6 +10,7 @@ import aiohttp
 from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
 from ..core.config import CategoryRule, Config, SettingsStore
 from ..core.media_meta import (
+    get_source_original_name,
     read_meta,
     normalize_origin_country,
     record_folder_source,
@@ -108,7 +109,7 @@ def _has_local_item_meta(full_path: Path) -> bool:
         return False
     sources = parent_meta.get("sources")
     if isinstance(sources, list) and any(
-        isinstance(s, dict) and s.get("name") == full_path.name for s in sources
+        get_source_original_name(s) == full_path.name for s in sources
     ):
         return True
     files_map = parent_meta.get("files")

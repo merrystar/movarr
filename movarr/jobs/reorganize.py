@@ -12,6 +12,7 @@ from ..classifiers import Classification, build_metadata_router
 from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
     MOVARR_META_FILENAME,
+    get_source_original_name,
     normalize_origin_country,
     pop_loose_file_meta,
     read_meta,
@@ -210,7 +211,7 @@ class ReorganizeMediaJob(BaseJob):
             return False, {}
         sources = parent_meta.get("sources")
         if isinstance(sources, list) and any(
-            isinstance(s, dict) and s.get("name") == full_path.name for s in sources
+            get_source_original_name(s) == full_path.name for s in sources
         ):
             return True, parent_meta
         files_map = parent_meta.get("files")

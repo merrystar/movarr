@@ -688,6 +688,60 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertEqual(sync_plexignore_file(show_dir, []), "removed")
             self.assertFalse((show_dir / ".plexignore").exists())
 
+    def test_media_meta_original_name_write_and_legacy_name_compat(self) -> None:
+        from movarr.core.media_meta import (
+            MOVARR_META_FILENAME,
+            get_source_original_name,
+            read_item_meta,
+            read_meta,
+            record_folder_source,
+            remove_folder_source,
+        )
+
+        self.assertEqual(get_source_original_name({"original_name": "New.Release"}), "New.Release")
+        self.assertEqual(get_source_original_name({"name": "Legacy.Release"}), "Legacy.Release")
+        self.assertEqual(get_source_original_name({"original_name": "New", "name": "Old"}), "New")
+        self.assertEqual(get_source_original_name({}), "")
+
+        with tempfile.TemporaryDirectory() as td:
+            show_dir = Path(td) / "Show (2020)"
+            show_dir.mkdir()
+            # Legacy .movarr.json using 'name' key
+            (show_dir / MOVARR_META_FILENAME).write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "title": "Show",
+                        "sources": [{"name": "Legacy.Show.S01", "is_file": False, "move_backend": "local"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            child = show_dir / "Legacy.Show.S01"
+            child.mkdir()
+            meta, meta_dir, in_parent = read_item_meta(child, "Legacy.Show.S01", is_dir=True)
+            self.assertTrue(in_parent)
+            self.assertEqual(meta_dir, show_dir)
+            self.assertEqual((meta or {}).get("title"), "Show")
+
+            # Re-recording updates the same source entry and writes 'original_name'
+            record_folder_source(
+                show_dir,
+                source_name="Legacy.Show.S01",
+                is_file=False,
+                move_backend="local",
+                title="Show",
+                year=2020,
+            )
+            updated = read_meta(show_dir) or {}
+            self.assertEqual(len(updated["sources"]), 1)
+            self.assertEqual(updated["sources"][0].get("original_name"), "Legacy.Show.S01")
+            self.assertNotIn("name", updated["sources"][0])
+
+            removed, remaining = remove_folder_source(show_dir, "Legacy.Show.S01")
+            self.assertIsNotNone(removed)
+            self.assertEqual(remaining, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

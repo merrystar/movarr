@@ -11,6 +11,7 @@ from ..core.config import Config, SettingsStore
 from ..core.media_meta import (
     MOVARR_META_FILENAME,
     cleanup_meta_for_record,
+    get_source_original_name,
     invalidate_meta_cache,
     pop_loose_file_meta,
     read_meta,
@@ -40,9 +41,9 @@ def _resolve_broken_symlink_inbox_target(
     if folder_root is not None and sources:
         rel_in_folder = link_path.relative_to(folder_root)
         for src in sources:
-            if not isinstance(src, dict) or not src.get("name"):
+            src_name = get_source_original_name(src)
+            if not src_name:
                 continue
-            src_name = str(src["name"])
             is_file = bool(src.get("is_file", False))
             if is_file:
                 sidecars = src.get("sidecars") if isinstance(src.get("sidecars"), list) else []
@@ -257,7 +258,7 @@ class SyncRepairJob(BaseJob):
                 has_src = bool(
                     meta
                     and isinstance(meta.get("sources"), list)
-                    and any(isinstance(s, dict) and s.get("name") == name for s in meta["sources"])
+                    and any(get_source_original_name(s) == name for s in meta["sources"])
                 )
                 if not has_src:
                     if not dry_run:
@@ -284,7 +285,7 @@ class SyncRepairJob(BaseJob):
                 in_sources = bool(
                     meta
                     and isinstance(meta.get("sources"), list)
-                    and any(isinstance(s, dict) and s.get("name") == name for s in meta["sources"])
+                    and any(get_source_original_name(s) == name for s in meta["sources"])
                 )
                 in_files = bool(
                     meta
@@ -379,9 +380,9 @@ class SyncRepairJob(BaseJob):
 
             rel_parent = folder.parent.relative_to(media_dir).as_posix() if folder != media_dir else ""
             for src in sources:
-                if not isinstance(src, dict) or not src.get("name"):
+                src_name = get_source_original_name(src)
+                if not src_name:
                     continue
-                src_name = str(src["name"])
                 is_file = bool(src.get("is_file", False))
                 is_wrapped_folder = bool(src.get("wrapped_folder", False))
                 if is_file:

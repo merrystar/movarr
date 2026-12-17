@@ -997,7 +997,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertIsNotNone(state.get_by_id(moved_id))
             meta_after = read_meta(moved_dir)
             self.assertIsNotNone(meta_after)
-            self.assertTrue(any(s.get("name") == item_name for s in (meta_after or {}).get("sources", [])))
+            self.assertTrue(any(s.get("original_name") == item_name for s in (meta_after or {}).get("sources", [])))
             self.assertEqual(len(closed_prompts), 1)
             self.assertEqual(closed_prompts[0][0], 987654321)
             self.assertIn(item_name, closed_prompts[0][1])
@@ -1007,7 +1007,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
             self.assertTrue(deleted_moved)
             self.assertIsNone(state.get_by_id(moved_id))
             meta_after_moved = read_meta(moved_dir)
-            self.assertFalse(any(s.get("name") == item_name for s in (meta_after_moved or {}).get("sources", [])))
+            self.assertFalse(any(s.get("original_name") == item_name for s in (meta_after_moved or {}).get("sources", [])))
             self.assertEqual(len(closed_prompts), 1)
 
     def test_read_meta_ttl_cache_and_invalidation(self):

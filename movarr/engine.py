@@ -18,6 +18,7 @@ from .core.config import Config, SecretStore, SettingsStore
 from .core.i18n import t
 from .core.media_meta import (
     MOVARR_META_FILENAME,
+    get_source_original_name,
     normalize_origin_country,
     pop_loose_file_meta,
     read_meta,
@@ -958,13 +959,13 @@ class MovarrEngine:
                 if isinstance(parent_meta, dict) and isinstance(parent_meta.get("sources"), list)
                 else []
             )
-            in_wrapped_folder = bool(is_file_entry and any(isinstance(s, dict) and s.get("name") == name for s in parent_sources))
+            in_wrapped_folder = bool(is_file_entry and any(get_source_original_name(s) == name for s in parent_sources))
 
             try:
                 # Case 1: Single file inside a multi-file wrapped folder -> separate ONLY this file (+ sidecars)
                 if in_wrapped_folder and len(parent_sources) > 1:
                     existing_src = next(
-                        (s for s in parent_sources if isinstance(s, dict) and s.get("name") == name),
+                        (s for s in parent_sources if get_source_original_name(s) == name),
                         {},
                     )
                     sidecars = list((existing_src or {}).get("sidecars") or [])
@@ -1122,7 +1123,7 @@ class MovarrEngine:
                         meta = read_meta(moved_folder)
                         if meta and isinstance(meta.get("sources"), list):
                             for src in meta["sources"]:
-                                if isinstance(src, dict) and src.get("name") == name:
+                                if get_source_original_name(src) == name:
                                     record_folder_source(
                                         moved_folder,
                                         source_name=name,
@@ -1256,13 +1257,13 @@ class MovarrEngine:
         parent_meta = read_meta(parent_dir) or {}
         parent_sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
         matched_src = next(
-            (s for s in parent_sources if isinstance(s, dict) and s.get("name") == name),
+            (s for s in parent_sources if get_source_original_name(s) == name),
             None,
         )
         folder_meta = (read_meta(current_path) or {}) if current_path.is_dir() and not current_path.is_symlink() else {}
         folder_sources = folder_meta.get("sources") if isinstance(folder_meta.get("sources"), list) else []
         matched_folder_src = next(
-            (s for s in folder_sources if isinstance(s, dict) and s.get("name") == name),
+            (s for s in folder_sources if get_source_original_name(s) == name),
             None,
         )
         loose_entry = (
@@ -1451,7 +1452,7 @@ class MovarrEngine:
                 else:
                     parent_meta = read_meta(cur_path.parent) or {}
                     parent_sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
-                    if any(isinstance(s, dict) and s.get("name") == name for s in parent_sources):
+                    if any(get_source_original_name(s) == name for s in parent_sources):
                         record_folder_source(
                             cur_path.parent,
                             source_name=name,

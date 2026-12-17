@@ -248,6 +248,48 @@ def can_merge_into_series_folder(
     )
 
 
+def get_source_original_name(src: Any) -> str:
+    """Return the original source name from a .movarr.json source entry (supports legacy 'name')."""
+    if not isinstance(src, dict):
+        return ""
+    return str(src.get("original_name") or src.get("name") or "").strip()
+
+
+def _build_core_meta_fields(
+    prev: dict[str, Any],
+    *,
+    category_id: str = "",
+    media_type: str = "",
+    title: str = "",
+    original_title: str = "",
+    year: int | None = None,
+    origin_country: list[str] | None = None,
+    original_language: str = "",
+    primary_genre: str = "",
+    tmdb_id: int | None = None,
+    imdb_id: str = "",
+    incomplete: bool = False,
+) -> dict[str, Any]:
+    """Merge shared media metadata fields with existing values (shared by folder and loose-file records)."""
+    prev_oc = prev.get("origin_country") if isinstance(prev.get("origin_country"), list) else None
+    resolved_oc = normalize_origin_country(origin_country if origin_country is not None else prev_oc)
+    fields: dict[str, Any] = {
+        "category_id": category_id or prev.get("category_id") or "",
+        "media_type": media_type or prev.get("media_type") or "",
+        "title": title or prev.get("title") or "",
+        "original_title": original_title or prev.get("original_title") or "",
+        "year": year if year is not None else prev.get("year"),
+        "origin_country": resolved_oc,
+        "original_language": original_language or prev.get("original_language") or "",
+        "primary_genre": primary_genre or prev.get("primary_genre") or "",
+        "tmdb_id": tmdb_id if tmdb_id is not None else prev.get("tmdb_id"),
+        "imdb_id": imdb_id or prev.get("imdb_id") or "",
+    }
+    if incomplete:
+        fields["incomplete"] = True
+    return fields
+
+
 def read_item_meta(
     dst_path: Path,
     name: str,
@@ -268,7 +310,7 @@ def read_item_meta(
             sources = parent_meta.get("sources") if isinstance(parent_meta.get("sources"), list) else []
             if any(
                 isinstance(s, dict)
-                and (s.get("name") == name or s.get("leaf_name") == dst_path.name)
+                and (get_source_original_name(s) == name or s.get("leaf_name") == dst_path.name)
                 for s in sources
             ):
                 return parent_meta, dst_path.parent, True
@@ -303,12 +345,12 @@ def record_folder_source(
     sources: list[dict[str, Any]] = []
     for s in existing.get("sources", []):
         if isinstance(s, dict):
-            if s.get("name") == source_name:
+            if get_source_original_name(s) == source_name:
                 prev_entry = s
             else:
                 sources.append(s)
     entry: dict[str, Any] = {
-        "name": source_name,
+        "original_name": source_name,
         "is_file": bool(is_file),
         "move_backend": move_backend,
         "moved_at": int(time.time()),
@@ -324,27 +366,24 @@ def record_folder_source(
         entry["sidecars"] = clean_sidecars
     sources.append(entry)
 
-    existing_oc = existing.get("origin_country") if isinstance(existing.get("origin_country"), list) else None
-    resolved_oc = normalize_origin_country(
-        origin_country if origin_country is not None else existing_oc,
-    )
-
     payload: dict[str, Any] = {
         "version": 1,
-        "category_id": category_id or existing.get("category_id") or "",
-        "media_type": media_type or existing.get("media_type") or "",
-        "title": title or existing.get("title") or "",
-        "original_title": original_title or existing.get("original_title") or "",
-        "year": year if year is not None else existing.get("year"),
-        "origin_country": resolved_oc,
-        "original_language": original_language or existing.get("original_language") or "",
-        "primary_genre": primary_genre or existing.get("primary_genre") or "",
-        "tmdb_id": tmdb_id if tmdb_id is not None else existing.get("tmdb_id"),
-        "imdb_id": imdb_id or existing.get("imdb_id") or "",
+        **_build_core_meta_fields(
+            existing,
+            category_id=category_id,
+            media_type=media_type,
+            title=title,
+            original_title=original_title,
+            year=year,
+            origin_country=origin_country,
+            original_language=original_language,
+            primary_genre=primary_genre,
+            tmdb_id=tmdb_id,
+            imdb_id=imdb_id,
+            incomplete=incomplete,
+        ),
         "sources": sources,
     }
-    if incomplete:
-        payload["incomplete"] = True
     # Preserve loose-file map and user-defined .plexmatch settings
     if isinstance(existing.get("files"), dict) and existing["files"]:
         payload["files"] = existing["files"]
@@ -394,7 +433,7 @@ def remove_folder_source(folder: Path, source_name: str) -> tuple[dict[str, Any]
     removed: dict[str, Any] | None = None
     kept: list[dict[str, Any]] = []
     for s in meta["sources"]:
-        if isinstance(s, dict) and s.get("name") == source_name and removed is None:
+        if isinstance(s, dict) and get_source_original_name(s) == source_name and removed is None:
             removed = s
         else:
             kept.append(s)
@@ -434,26 +473,24 @@ def record_loose_file_meta(
     existing = read_meta(bucket_dir) or {"version": 1}
     files_map = existing.get("files") if isinstance(existing.get("files"), dict) else {}
     prev_file = files_map.get(filename) if isinstance(files_map.get(filename), dict) else {}
-    prev_oc = prev_file.get("origin_country") if isinstance(prev_file.get("origin_country"), list) else None
-    resolved_oc = normalize_origin_country(
-        origin_country if origin_country is not None else prev_oc,
-    )
     entry: dict[str, Any] = {
-        "category_id": category_id or prev_file.get("category_id") or "",
-        "media_type": media_type or prev_file.get("media_type") or "",
-        "title": title or prev_file.get("title") or "",
-        "original_title": original_title or prev_file.get("original_title") or "",
-        "year": year if year is not None else prev_file.get("year"),
-        "origin_country": resolved_oc,
-        "original_language": original_language or prev_file.get("original_language") or "",
-        "primary_genre": primary_genre or prev_file.get("primary_genre") or "",
-        "tmdb_id": tmdb_id if tmdb_id is not None else prev_file.get("tmdb_id"),
-        "imdb_id": imdb_id or prev_file.get("imdb_id") or "",
+        **_build_core_meta_fields(
+            prev_file,
+            category_id=category_id,
+            media_type=media_type,
+            title=title,
+            original_title=original_title,
+            year=year,
+            origin_country=origin_country,
+            original_language=original_language,
+            primary_genre=primary_genre,
+            tmdb_id=tmdb_id,
+            imdb_id=imdb_id,
+            incomplete=incomplete,
+        ),
         "move_backend": move_backend or prev_file.get("move_backend") or "",
         "moved_at": int(time.time()),
     }
-    if incomplete:
-        entry["incomplete"] = True
     effective_sidecars = prev_file.get("sidecars") if sidecars is None else sidecars
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
@@ -554,7 +591,7 @@ def is_meta_incomplete(
         return bool(meta.get("incomplete", False))
 
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
-    if any(isinstance(s, dict) and s.get("name") == name for s in sources):
+    if any(get_source_original_name(s) == name for s in sources):
         return bool(meta.get("incomplete", False))
 
     files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
@@ -596,7 +633,7 @@ def is_meta_unmatched(
     entry: dict[str, Any] = meta
     if not is_dir:
         sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
-        if not any(isinstance(s, dict) and s.get("name") == name for s in sources):
+        if not any(get_source_original_name(s) == name for s in sources):
             files_map = meta.get("files") if isinstance(meta.get("files"), dict) else {}
             fe = files_map.get(dst_path.name)
             entry = fe if isinstance(fe, dict) else {}
@@ -693,7 +730,7 @@ def compute_expected_dst(
     else:
         meta = preloaded_meta or {}
     sources = meta.get("sources") if isinstance(meta.get("sources"), list) else []
-    in_wrapped_folder = bool((not is_dir) and any(isinstance(s, dict) and s.get("name") == name for s in sources))
+    in_wrapped_folder = bool((not is_dir) and any(get_source_original_name(s) == name for s in sources))
     loose_entry = (
         meta.get("files", {}).get(cur_path.name, {})
         if (not is_dir and not in_wrapped_folder and isinstance(meta.get("files"), dict))

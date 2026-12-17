@@ -1361,7 +1361,7 @@ class TestMoverAndReorganize(unittest.TestCase):
             self.assertTrue((series_dir / "Black.Mirror.S01.1080p" / "Black.Mirror.S01E01.mkv").is_file())
             self.assertTrue((series_dir / "Black.Mirror.S02.1080p" / "Black.Mirror.S02E01.mkv").is_file())
             meta = read_meta(series_dir) or {}
-            src_names = {s.get("name") for s in meta.get("sources", [])}
+            src_names = {s.get("original_name") for s in meta.get("sources", [])}
             self.assertEqual(src_names, {"Black.Mirror.S01.1080p", "Black.Mirror.S02.1080p"})
 
             # Both seasons resolve parent series metadata & require no reorganize
@@ -1382,7 +1382,7 @@ class TestMoverAndReorganize(unittest.TestCase):
             self.assertTrue((cfg.torrent_dir / "Black.Mirror.S01.1080p" / "Black.Mirror.S01E01.mkv").is_file())
             self.assertTrue((series_dir / "Black.Mirror.S02.1080p" / "Black.Mirror.S02E01.mkv").is_file())
             meta_after = read_meta(series_dir) or {}
-            self.assertEqual([s.get("name") for s in meta_after.get("sources", [])], ["Black.Mirror.S02.1080p"])
+            self.assertEqual([s.get("original_name") for s in meta_after.get("sources", [])], ["Black.Mirror.S02.1080p"])
 
             # 2) wrap_single_files=True + folder_mode='keep': loose file wraps, release folder keeps original name
             (cfg.torrent_dir / "Whiplash.2014.mkv").write_bytes(b"movie")
