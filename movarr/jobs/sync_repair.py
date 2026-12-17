@@ -162,13 +162,13 @@ class SyncRepairJob(BaseJob):
 
     @property
     def name(self) -> str:
-        return "Sync DB & .movarr.json"
+        return "Sync DB & File System"
 
     @property
     def description(self) -> str:
         return (
-            "Reconcile movarr.db with on-disk .movarr.json files: restore or update DB history from .movarr.json, "
-            "backfill missing .movarr.json entries from DB, and repair broken relative symlinks after manual moves."
+            "Reconcile movarr.db with the file system and .movarr.json files: restore or update DB history from .movarr.json, "
+            "backfill missing .movarr.json entries from DB, prune DB records missing from disk, and repair broken relative symlinks after manual moves."
         )
 
     def _category_scan_roots(self) -> list[Path]:

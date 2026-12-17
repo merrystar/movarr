@@ -689,8 +689,8 @@
   "job_desc_sync_plexmatch": "Scan DB-tracked media folders in categories with .plexmatch enabled and generate or update .plexmatch files from existing .movarr.json / DB metadata.",
   "job_name_sync_arr": "Sync Radarr & Sonarr",
   "job_desc_sync_arr": "Scan moved media items with existing TMDB IDs (from .movarr.json or DB) and register any missing titles in Radarr or Sonarr according to your Integration rules.",
-  "job_name_sync_repair": "Sync DB & .movarr.json",
-  "job_desc_sync_repair": "Reconcile movarr.db with on-disk .movarr.json files: restore or update DB history from .movarr.json, backfill missing .movarr.json entries from DB, and repair broken relative symlinks after manual moves.",
+  "job_name_sync_repair": "Sync DB & File System",
+  "job_desc_sync_repair": "Reconcile movarr.db with the file system and .movarr.json files: restore or update DB history from .movarr.json, backfill missing .movarr.json entries from DB, prune DB records missing from disk, and repair broken relative symlinks after manual moves.",
 
   "jobs_status_idle": "Idle",
   "jobs_status_running": "Running",

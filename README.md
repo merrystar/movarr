@@ -70,7 +70,7 @@ Once running, open **`http://localhost:8787`** for the first-launch **Setup Wiza
 | **3-Stage Classification** | Pluggable title parser fallback pipeline (`Built-in`, `GuessIt`, `Aniparse`, `Anitopy`, `PTT`, `PTN`, custom `.py`) → independent **TMDB & IMDb (OMDb)** providers with priority ordering → ordered **Multi-AI Fallback Chain** (`Gemini Decisions`, `Jev`, `OpenAI Decisions`, `OpenAI-Compatible`, `Anthropic Claude`) → manual review. |
 | **Safe Moves & Undo** | Open write-handle checks (Linux `/proc`), consecutive unchanged stability scans, active torrent protection, `local` / `symlink` / `ssh_linux` / `ssh_windows` backends, cross-device copy verification, `.plexmatch` preservation, self-contained `.movarr.json` recovery, and one-click **Undo Move**. |
 | **Flexible Folder Builder** | Combine `{country}`, `{country_local}`, `{country_code}`, `{region}`, `{year}`, `{genre}`, `{title}`, `{tmdb_id}`, and `{imdb_id}` tokens for multi-level destination paths and Plex/Jellyfin-ready title folders. |
-| **Maintenance Jobs** | `Scan Inbox Now`, `Process Existing Inbox`, `Import Existing Media`, `Refresh Metadata`, `Reorganize Media`, `Sync Plex Libraries`, `Sync .plexmatch Files`, `Sync Radarr & Sonarr`, and `Sync DB & .movarr.json` — all with `Dry Run`, live progress, and 5-field **Cron Scheduling**. |
+| **Maintenance Jobs** | `Scan Inbox Now`, `Process Existing Inbox`, `Import Existing Media`, `Refresh Metadata`, `Reorganize Media`, `Sync Plex Libraries`, `Sync .plexmatch Files`, `Sync Radarr & Sonarr`, and `Sync DB & File System` — all with `Dry Run`, live progress, and 5-field **Cron Scheduling**. |
 | **Bots & Notifications** | Interactive classification & magnet/`.torrent` ingestion via **Discord**, **Telegram**, **Slack**, and **ntfy**; plus one-way push alerts via **Bark**, **Discord Webhook**, **Gotify**, **Pushover**, **Telegram**, **ntfy**, and **Slack**. |
 | **Media Stack** | **Transmission & qBittorrent** (including v5.2+ stateless API key auth), **Plex** partial scans & TV subfolder location sync, and **Radarr / Sonarr** v3 auto-registration (which also lets **Bazarr** fetch subtitles — Movarr has no direct Bazarr integration). |
 | **Modern WebUI** | FastAPI + Svelte 5 + Tailwind CSS v4, Setup Wizard, session cookie auth, Auto/Light/Dark theme, **English & Korean** i18n, and OpenAPI docs at `/api/docs`. |
@@ -96,7 +96,7 @@ Different self-hosted storage topologies need different move mechanics. Movarr a
   1. Set `MOVE_BACKEND=symlink`.
   2. Enable **Rename & Wrap in Title Folder** with `{title} ({year}) {tmdb-{tmdb_id}}`.
   3. Movarr creates clean title folders, `.plexmatch` hints, and per-file relative symlinks in `MEDIA_DIR` while leaving Inbox originals and torrent seeding untouched.
-  4. If you ever manually move folders later and break relative links, run **Jobs → Sync DB & .movarr.json** to recalculate and repair them automatically.
+  4. If you ever manually move folders later and break relative links, run **Jobs → Sync DB & File System** to recalculate and repair them automatically.
 
 </details>
 
