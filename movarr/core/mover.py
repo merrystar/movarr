@@ -231,11 +231,13 @@ async def _move_paths(
             "if (-not (Test-Path -LiteralPath $src)) { throw \"Source not found: $src\" }; "
             "if (Test-Path -LiteralPath $dst) { throw \"Destination already exists: $dst\" }; "
             "Move-Item -LiteralPath $src -Destination $dst; "
-            # Skip icacls /reset for Windows Server for NFS POSIX-owned items (S-1-5-88-*):
-            # /reset strips NFS group/other/mode ACEs while CREATOR OWNER inheritance re-applies only
-            # S-1-5-88-1-<uid>, causing Server for NFS to report mode 0700 and lock out other UIDs (e.g. Plex).
+            # Skip icacls /reset for Windows Server for NFS POSIX-owned items (S-1-5-88-*).
+            # PowerShell's (Get-Acl).Owner may prefix unresolved SIDs with 'O:' (SDDL format,
+            # e.g. 'O:S-1-5-88-1-1000'), so match '*S-1-5-88-*' and also skip if Get-Acl fails.
+            # Running /reset on NFS-owned items strips NFS group/other/mode ACEs (and wipes
+            # the ACL to 0000 if the destination parent has no inheritable NTFS ACEs).
             "$dstOwner = ''; try { $dstOwner = (Get-Acl -LiteralPath $dst).Owner } catch {}; "
-            "if ($dstOwner -notlike 'S-1-5-88-*') { "
+            "if ($dstOwner -and ($dstOwner -notlike '*S-1-5-88-*')) { "
             "try { icacls.exe $dst /reset /T /C /Q | Out-Null } catch {} "
             "}"
         )
