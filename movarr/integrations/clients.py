@@ -517,22 +517,45 @@ class ArrClient:
         if not self.cfg.sonarr_url or not key or not series_id:
             return False
         base = self.cfg.sonarr_url.rstrip("/")
-        payload = dict(series)
-        payload["path"] = new_service_path
-        try:
+        headers = {"X-Api-Key": key}
+        cur_path = str(series.get("path") or "").rstrip("/")
+        target_path = new_service_path.rstrip("/")
+
+        async def _put_path(path_val: str) -> tuple[int, str]:
+            payload = dict(series)
+            payload["path"] = path_val
             async with self.session.put(
                 f"{base}/api/v3/series/{series_id}",
                 params={"moveFiles": "false"},
                 json=payload,
-                headers={"X-Api-Key": key},
+                headers=headers,
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
-                if resp.status not in (200, 202):
-                    body = await resp.text()
-                    log.warning("Sonarr path update failed for id=%s (HTTP %s): %s", series_id, resp.status, body[:200])
-                    return False
+                return resp.status, (await resp.text() if resp.status not in (200, 202) else "")
+
+        try:
+            status, body = await _put_path(target_path)
+            # Sonarr's SeriesAncestorValidator rejects changing a series path directly to an ancestor
+            # of its own current path (e.g. moving from a season folder up to the series root).
+            # Work around this via a non-destructive 2-step moveFiles=false PUT through a sibling temp path.
+            if (
+                status == 400
+                and "ancestor" in body.lower()
+                and cur_path.startswith(target_path + "/")
+            ):
+                temp_path = f"{target_path}__movarr_repath"
+                t_status, t_body = await _put_path(temp_path)
+                if t_status in (200, 202):
+                    status, body = await _put_path(target_path)
+                    if status not in (200, 202):
+                        await _put_path(cur_path)
+                else:
+                    status, body = t_status, t_body
+            if status not in (200, 202):
+                log.warning("Sonarr path update failed for id=%s (HTTP %s): %s", series_id, status, body[:200])
+                return False
             await self._trigger_command("sonarr", {"name": "RescanSeries", "seriesId": int(series_id)})
-            log.info("Updated Sonarr series id=%s path -> %s", series_id, new_service_path)
+            log.info("Updated Sonarr series id=%s path -> %s", series_id, target_path)
             return True
         except Exception as exc:
             log.warning("Sonarr path update error for id=%s: %s", series_id, exc)
