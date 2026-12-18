@@ -253,7 +253,7 @@
   "classifiers_tmdb_enable": "Enable TMDB Classification",
   "classifiers_tmdb_enable_desc": "When disabled, Movarr skips TMDB lookup and classifies items using AI Decision Providers or manual selection.",
   "classifiers_tmdb_lang": "TMDB Language",
-  "classifiers_tmdb_lang_desc": "Metadata language sent to TMDB API when searching non-ASCII titles.",
+  "classifiers_tmdb_lang_desc": "Default metadata language requested from TMDB. Controls matched titles saved to the database, .movarr.json, .plexmatch, and title folder names (plus fallback localized country names). Can be overridden per category under Categories → Advanced Options.",
   "classifiers_tmdb_conf": "TMDB Auto Confidence (0.0 - 1.0)",
   "classifiers_tmdb_conf_desc": "Minimum title similarity score required from TMDB to auto-move without AI or manual confirmation.",
   "classifiers_imdb_title": "IMDb Classification (OMDb API)",
@@ -509,6 +509,9 @@
   "cat_rule_all_countries": "All countries",
   "cat_rule_search_countries": "Search or type a country...",
   "cat_ai_criteria_label": "AI Criteria (used by active AI Decision Providers)",
+  "cat_tmdb_lang_label": "TMDB Language Override",
+  "cat_tmdb_lang_desc": "Override the global TMDB language for matched titles (title folder, .movarr.json, .plexmatch) in this category. Leave as default to inherit the global TMDB language.",
+  "cat_tmdb_lang_default": "Use global TMDB language (Default)",
 
   "classifiers_parser_ready": "Ready",
   "classifiers_parser_not_installed_badge": "Not Installed",

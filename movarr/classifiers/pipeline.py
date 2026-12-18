@@ -110,16 +110,27 @@ async def classify_item(
 ) -> Classification:
     """Run the 3-stage classification pipeline with a shared exit guard for missing path tokens."""
     res = await _classify_item_core(path, cfg, settings, tmdb, gemini)
-    if res.action == "auto" and res.category:
-        cat = settings.get_category(res.category)
-        if cat and not cat.is_adult_category:
+    cat = settings.get_category(res.category) if res.category else None
+    if cat:
+        eff_lang = cat.effective_tmdb_language(cfg.tmdb_language)
+        if (
+            res.tmdb_id
+            and res.media_type in ("movie", "tv")
+            and eff_lang.lower() != (cfg.tmdb_language or "").strip().lower()
+        ):
+            fetch_loc = getattr(tmdb, "fetch_localized_title", None)
+            if callable(fetch_loc):
+                localized_title = await fetch_loc(res.media_type, int(res.tmdb_id), eff_lang)
+                if localized_title:
+                    res.matched_title = localized_title
+        if res.action == "auto" and not cat.is_adult_category:
             dest_path, missing_toks = render_destination_path_with_missing(
                 cat.folder,
                 original_language=res.original_language or None,
                 origin_country=res.origin_country or None,
                 year=res.year,
                 primary_genre=res.primary_genre or None,
-                tmdb_language=cfg.tmdb_language,
+                tmdb_language=eff_lang,
                 home_country=settings.home_country,
             )
             res.dest_rel_dir = dest_path
@@ -411,7 +422,7 @@ async def _classify_item_core(
             top.get("original_language"),
             top.get("origin_country"),
             country_format="iso_code",
-            tmdb_language=cfg.tmdb_language,
+            tmdb_language=cat_obj.effective_tmdb_language(cfg.tmdb_language),
             home_country=settings.home_country,
         ) or None
 

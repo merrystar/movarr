@@ -25,6 +25,7 @@ export interface CategoryRule {
   arr_countries: string[];
   auto_move: boolean;
   ai_criteria: string;
+  tmdb_language?: string;
 }
 
 export interface NotificationProvider {

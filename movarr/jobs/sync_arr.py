@@ -146,7 +146,7 @@ class SyncArrJob(BaseJob):
                     meta,
                     loose_entry=loose_entry,
                     fallback_locale=str(rec.get("locale") or ""),
-                    tmdb_language=self.cfg.tmdb_language,
+                    tmdb_language=cat.effective_tmdb_language(self.cfg.tmdb_language),
                     home_country=self.settings.home_country,
                 )
                 country = origin_codes or (primary_iso or None)

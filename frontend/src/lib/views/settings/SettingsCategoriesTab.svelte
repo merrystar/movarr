@@ -19,6 +19,7 @@
     runtimeDefaults: RuntimeDefaults;
     countryCodeByName: Record<string, string>;
     countryCodeOptions: SelectOption[];
+    languageOptions: SelectOption[];
     genreList: GenreInfo[];
   }
 
@@ -27,6 +28,7 @@
     runtimeDefaults,
     countryCodeByName,
     countryCodeOptions,
+    languageOptions,
     genreList,
   }: Props = $props();
 
@@ -52,6 +54,11 @@
     { value: 'keep', label: m.cat_folder_mode_keep() },
     { value: 'rename', label: m.cat_folder_mode_rename() },
     { value: 'wrap', label: m.cat_folder_mode_wrap() },
+  ]);
+
+  const categoryLanguageOptions = $derived<SelectOption[]>([
+    { value: '', label: m.cat_tmdb_lang_default() },
+    ...languageOptions,
   ]);
 
   const genreOptions = $derived.by<SelectOption[]>(() => {
@@ -206,13 +213,13 @@
     return base ? `${base}/${clean}` : clean;
   }
 
-  function renderPathPreview(template: string, sampleIdx: 0 | 1): string {
+  function renderPathPreview(template: string, sampleIdx: 0 | 1, langOverride?: string): string {
     const home = (settings.general.home_country || 'United States').trim();
     const homeCode = countryCodeByName[home] || 'KR';
     const isUsHome = homeCode === 'US';
     const otherName = isUsHome ? 'South Korea' : 'United States';
     const otherCode = isUsHome ? 'KR' : 'US';
-    const uiLang = (settings.general.tmdb_language || 'en-US').trim();
+    const uiLang = (langOverride || settings.general.tmdb_language || 'en-US').trim();
     let homeLocal = home;
     let otherLocal = otherName;
     try {
@@ -428,7 +435,7 @@
                   </div>
                 </div>
                 <div class="mt-1 text-[11px] text-ink-muted">
-                  {m.cat_dest_preview()} <code>{mediaRoot}/{renderPathPreview(cat.folder, 0)}</code>
+                  {m.cat_dest_preview()} <code>{mediaRoot}/{renderPathPreview(cat.folder, 0, cat.tmdb_language)}</code>
                 </div>
               </div>
             </div>
@@ -606,6 +613,19 @@
                         </div>
                       </div>
                     {/if}
+                  </div>
+
+                  <!-- TMDB Language Override -->
+                  <div class="flex flex-col gap-1 text-xs text-ink-muted">
+                    <span class="font-medium text-ink-secondary">{m.cat_tmdb_lang_label()}</span>
+                    <div class="max-w-sm">
+                      <SearchableSelect
+                        options={categoryLanguageOptions}
+                        value={cat.tmdb_language ?? ''}
+                        onchange={(v) => { cat.tmdb_language = v; }}
+                      />
+                    </div>
+                    <span class="text-[11px] text-ink-muted">{m.cat_tmdb_lang_desc()}</span>
                   </div>
 
                   <!-- AI Criteria -->

@@ -975,6 +975,83 @@ class TestConfigAndIntegrations(unittest.TestCase):
             st_env.apply_runtime_overrides(cfg_env)
             self.assertEqual(cfg_env.torrent_dir, orig_inbox)
 
+    def test_category_tmdb_language_override(self) -> None:
+        from movarr.classifiers.pipeline import classify_item
+        from movarr.core.config import CategoryRule, TmdbRule
+
+        # 1. CategoryRule round-trip and effective_tmdb_language helper
+        cat = CategoryRule.from_dict({
+            "id": "anime_jp",
+            "name": "Animations",
+            "folder": "Animations/{country}",
+            "tmdb_language": "ja-JP",
+            "tmdb_rule": {
+                "enabled": True,
+                "media_type": "tv",
+                "include_genres": ["Animation"],
+            },
+        })
+        self.assertEqual(cat.tmdb_language, "ja-JP")
+        self.assertEqual(cat.to_dict()["tmdb_language"], "ja-JP")
+        self.assertEqual(cat.effective_tmdb_language("ko-KR"), "ja-JP")
+
+        cat_default = CategoryRule.from_dict({"id": "movies", "name": "Movies", "folder": "Movies"})
+        self.assertEqual(cat_default.tmdb_language, "")
+        self.assertEqual(cat_default.effective_tmdb_language("ko-KR"), "ko-KR")
+
+        # 2. classify_item fetches localized title when category tmdb_language differs from global cfg.tmdb_language
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            cfg.tmdb_language = "ko-KR"
+            st = SettingsStore(cfg.settings_file)
+            st.data["categories"] = [cat.to_dict()]
+            st.save()
+
+            sample_file = cfg.torrent_dir / "Loki.S01E01.1080p.mkv"
+            sample_file.parent.mkdir(parents=True, exist_ok=True)
+            sample_file.write_bytes(b"video" * 100)
+
+            localized_calls: list[tuple[str, int, str]] = []
+
+            class _FakeTMDB:
+                enabled = True
+                provider_name = "TMDB"
+                auto_confidence = 0.72
+
+                async def lookup(self, queries, year):
+                    return (
+                        None,
+                        {
+                            "id": 99999,
+                            "title": "우마루짱",
+                            "original_name": "干物妹！うまるちゃん",
+                            "first_air_date": "2015-07-09",
+                            "genre_ids": [16],
+                            "genres": ["Animation"],
+                            "origin_country": ["JP"],
+                            "original_language": "ja",
+                            "adult": False,
+                            "score": 0.95,
+                            "provider": "TMDB",
+                        },
+                    )
+
+                async def fetch_localized_title(self, media_type: str, tmdb_id: int, language: str) -> str:
+                    localized_calls.append((media_type, tmdb_id, language))
+                    return "干物妹！うまるちゃん" if language == "ja-JP" else "Himouto! Umaru-chan"
+
+            res = asyncio.run(classify_item(sample_file, cfg, st, _FakeTMDB(), None))  # type: ignore[arg-type]
+            self.assertEqual(res.category, "anime_jp")
+            self.assertEqual(res.matched_title, "干物妹！うまるちゃん")
+            self.assertEqual(localized_calls, [("tv", 99999, "ja-JP")])
+
+            # Same language as global -> no extra localized lookup call
+            localized_calls.clear()
+            cfg.tmdb_language = "ja-JP"
+            res_same = asyncio.run(classify_item(sample_file, cfg, st, _FakeTMDB(), None))  # type: ignore[arg-type]
+            self.assertEqual(res_same.matched_title, "우마루짱")
+            self.assertEqual(localized_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

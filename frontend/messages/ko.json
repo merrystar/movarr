@@ -254,7 +254,7 @@
   "classifiers_tmdb_enable": "TMDB 분류 사용",
   "classifiers_tmdb_enable_desc": "끄면 Movarr는 TMDB 조회를 건너뛰고 AI 판별 프로바이더나 직접 선택으로 분류합니다.",
   "classifiers_tmdb_lang": "TMDB 언어",
-  "classifiers_tmdb_lang_desc": "ASCII가 아닌 제목을 검색할 때 TMDB API에 보내는 메타데이터 언어입니다.",
+  "classifiers_tmdb_lang_desc": "TMDB API에서 메타데이터를 조회할 때 쓰는 기본 언어입니다. DB, .movarr.json, .plexmatch, 제목 폴더 이름에 쓰이는 매칭 제목(및 현지화 국가 폴더 폴백 언어)을 결정합니다. 카테고리별 설정의 고급 옵션에서 개별 언어로 덮어쓸 수 있습니다.",
   "classifiers_tmdb_conf": "TMDB 자동 신뢰도 (0.0 - 1.0)",
   "classifiers_tmdb_conf_desc": "AI나 직접 확인 없이 자동 이동하려면 TMDB 제목 유사도가 이 값 이상이어야 합니다.",
   "classifiers_imdb_title": "IMDb 분류 (OMDb API)",
@@ -511,6 +511,9 @@
   "cat_rule_all_countries": "모든 국가",
   "cat_rule_search_countries": "국가 검색 또는 직접 입력...",
   "cat_ai_criteria_label": "AI 분류 기준 (활성화된 AI 결정 공급자에서 사용)",
+  "cat_tmdb_lang_label": "TMDB 언어 덮어쓰기",
+  "cat_tmdb_lang_desc": "이 카테고리의 매칭 제목(제목 폴더, .movarr.json, .plexmatch)에 적용할 TMDB 언어를 개별 지정합니다. 기본값으로 두면 전역 TMDB 언어를 따릅니다.",
+  "cat_tmdb_lang_default": "전역 TMDB 언어 사용 (기본값)",
 
   "classifiers_parser_ready": "준비됨",
   "classifiers_parser_not_installed_badge": "미설치",

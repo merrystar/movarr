@@ -98,6 +98,7 @@
   }
   let detectedHomeCountry = $state('United States');
   let detectedLanguage = $state('en-US');
+  let initialOpenJobId = $state<string | null>(null);
 
   function detectBrowserUiLanguage(): 'en' | 'ko' {
     try {
@@ -436,6 +437,7 @@
         return;
       }
       reorganizeRecommended = null;
+      initialOpenJobId = 'reorganize_media';
       switchMainTab('jobs');
       showToast(m.toast_reorg_dry_run_started());
     } catch (err) {
@@ -903,7 +905,7 @@
         </button>
         <button
           type="button"
-          onclick={() => { reorganizeRecommended = null; switchMainTab('jobs'); }}
+          onclick={() => { reorganizeRecommended = null; initialOpenJobId = 'reorganize_media'; switchMainTab('jobs'); }}
           class="h-[32px] rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover"
         >
           {m.reorg_banner_open_jobs()}
@@ -933,7 +935,11 @@
           ontoast={showToast}
         />
       {:else if mainTab === 'jobs'}
-        <JobsView ontoast={showToast} />
+        <JobsView
+          ontoast={showToast}
+          {initialOpenJobId}
+          onconsumeopenjob={() => { initialOpenJobId = null; }}
+        />
       {:else if mainTab === 'settings' && settings}
         <SettingsView
           bind:settings

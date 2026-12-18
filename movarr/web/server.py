@@ -623,7 +623,7 @@ def create_fastapi_app(
                         rec,
                         owner,
                         cfg.media_dir,
-                        tmdb_language=cfg.tmdb_language,
+                        tmdb_language=owner.effective_tmdb_language(cfg.tmdb_language),
                         home_country=settings.home_country,
                     )
                     if needs:
@@ -1211,7 +1211,7 @@ def create_fastapi_app(
                             rec,
                             owner_cat,
                             cfg.media_dir,
-                            tmdb_language=cfg.tmdb_language,
+                            tmdb_language=owner_cat.effective_tmdb_language(cfg.tmdb_language),
                             home_country=home_country_snapshot,
                             preloaded_meta=meta,
                             is_dir_hint=is_dir,

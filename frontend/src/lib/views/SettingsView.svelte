@@ -206,6 +206,7 @@
         {runtimeDefaults}
         {countryCodeByName}
         {countryCodeOptions}
+        {languageOptions}
         {genreList}
       />
     {:else if subTab === 'general'}

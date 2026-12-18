@@ -10,8 +10,12 @@
 
   let {
     ontoast,
+    initialOpenJobId = null,
+    onconsumeopenjob,
   }: {
     ontoast: (msg: string) => void;
+    initialOpenJobId?: string | null;
+    onconsumeopenjob?: () => void;
   } = $props();
 
   let jobs = $state<JobSnapshot[]>([]);
@@ -28,6 +32,13 @@
   let schedSaving = $state(false);
   let schedError = $state('');
   let openDetailsByJob = $state<Record<string, boolean>>({});
+
+  $effect(() => {
+    if (initialOpenJobId) {
+      openDetailsByJob = { ...openDetailsByJob, [initialOpenJobId]: true };
+      onconsumeopenjob?.();
+    }
+  });
 
   const cronPresetOptions: SelectOption[] = [
     { value: '*/15 * * * *', label: m.jobs_cron_15m() },

@@ -145,6 +145,14 @@ class RefreshMetadataJob(BaseJob):
                             prev_meta = entry_meta if isinstance(entry_meta, dict) else {}
 
                     res = await classify_item(dst_path, self.cfg, self.settings, tmdb, ai)
+                    if cat and res.tmdb_id and res.media_type in ("movie", "tv"):
+                        res_cat = self.settings.get_category(res.category) if res.category else None
+                        res_lang = res_cat.effective_tmdb_language(self.cfg.tmdb_language) if res_cat else self.cfg.tmdb_language
+                        cat_lang = cat.effective_tmdb_language(self.cfg.tmdb_language)
+                        if cat_lang.lower() != (res_lang or "").strip().lower():
+                            localized_title = await tmdb.fetch_localized_title(res.media_type, int(res.tmdb_id), cat_lang)
+                            if localized_title:
+                                res.matched_title = localized_title
                     has_match = bool(res.tmdb_id or res.imdb_id or res.matched_title or res.origin_country)
                     if not has_match:
                         skipped += 1

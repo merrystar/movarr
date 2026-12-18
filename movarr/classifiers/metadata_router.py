@@ -69,3 +69,12 @@ class MetadataRouter(BaseMetadataProvider):
             if callable(fn):
                 return await fn(tmdb_tv_id)
         return None
+
+    async def fetch_localized_title(self, media_type: str, tmdb_id: int, language: str) -> str:
+        for prov in self.providers:
+            fn = getattr(prov, "fetch_localized_title", None)
+            if callable(fn):
+                title = await fn(media_type, tmdb_id, language)
+                if title:
+                    return title
+        return ""

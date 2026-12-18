@@ -937,11 +937,12 @@ class MovarrEngine:
         probe_lang = str(meta_probe.get("original_language") or loose_probe.get("original_language") or "").strip() or None
         probe_genre = str(meta_probe.get("primary_genre") or loose_probe.get("primary_genre") or "").strip() or None
         probe_orig_title = str(meta_probe.get("original_title") or loose_probe.get("original_title") or "").strip()
+        cat_tmdb_lang = cat.effective_tmdb_language(self.cfg.tmdb_language)
         probe_origin_country, locale_str = resolve_meta_country(
             meta_probe,
             loose_entry=loose_probe,
             fallback_locale=str(rec.get("locale") or ""),
-            tmdb_language=self.cfg.tmdb_language,
+            tmdb_language=cat_tmdb_lang,
             home_country=self.settings.home_country,
         )
         locale = locale_str or None
@@ -952,7 +953,7 @@ class MovarrEngine:
                 origin_country=probe_origin_country or None,
                 year=int(probe_year) if probe_year else None,
                 primary_genre=probe_genre,
-                tmdb_language=self.cfg.tmdb_language,
+                tmdb_language=cat_tmdb_lang,
                 home_country=self.settings.home_country,
             ) or cat.base_folder
         else:

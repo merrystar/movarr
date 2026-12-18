@@ -364,7 +364,7 @@ async def move_item_detailed(
         rel_dir = render_destination_path(
             cat.folder,
             origin_country=normalize_origin_country(fallback_country=locale or "") or None,
-            tmdb_language=cfg.tmdb_language,
+            tmdb_language=cat.effective_tmdb_language(cfg.tmdb_language),
         ) or cat.base_folder
     else:
         base_folder = cat.resolve_rel_folder(cfg.media_dir)

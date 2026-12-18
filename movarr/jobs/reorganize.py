@@ -236,10 +236,11 @@ class ReorganizeMediaJob(BaseJob):
         original_title = str(local_meta.get("original_title") or "").strip()
         raw_year = local_meta.get("year")
         year = int(raw_year) if isinstance(raw_year, (int, float)) or (isinstance(raw_year, str) and raw_year.isdigit()) else None
+        cat_tmdb_lang = cat.effective_tmdb_language(self.cfg.tmdb_language)
         origin_country, country = resolve_meta_country(
             local_meta,
             fallback_locale=str(db_row.get("locale") if db_row else ""),
-            tmdb_language=self.cfg.tmdb_language,
+            tmdb_language=cat_tmdb_lang,
             home_country=self.settings.home_country,
         )
         original_language = str(local_meta.get("original_language") or "").strip()
@@ -259,7 +260,7 @@ class ReorganizeMediaJob(BaseJob):
                 origin_country=origin_country or None,
                 year=year,
                 primary_genre=primary_genre or None,
-                tmdb_language=self.cfg.tmdb_language,
+                tmdb_language=cat_tmdb_lang,
                 home_country=self.settings.home_country,
             )
             if missing_toks:
@@ -272,7 +273,7 @@ class ReorganizeMediaJob(BaseJob):
                 original_language or None,
                 None,
                 country_format="iso_code",
-                tmdb_language=self.cfg.tmdb_language,
+                tmdb_language=cat_tmdb_lang,
                 home_country=self.settings.home_country,
             )
             if (cat.use_country_folder and not country and original_language)

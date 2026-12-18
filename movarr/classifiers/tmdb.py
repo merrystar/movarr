@@ -23,6 +23,7 @@ class TMDBClient(BaseMetadataProvider):
         self.cfg = cfg
         self.settings = settings
         self.session = session
+        self._localized_title_cache: dict[tuple[str, int, str], str] = {}
 
     @property
     def enabled(self) -> bool:
@@ -114,6 +115,34 @@ class TMDBClient(BaseMetadataProvider):
         except Exception as exc:
             log.warning("TMDB %s/%s title lookup error: %s", kind, tmdb_id, exc)
             return []
+
+    async def fetch_localized_title(self, media_type: str, tmdb_id: int, language: str) -> str:
+        """Fetch the localized display title for a TMDB movie or TV show in a specific language."""
+        kind = "tv" if media_type == "tv" else "movie"
+        lang = (language or "").strip()
+        if not self.enabled or not lang or not tmdb_id:
+            return ""
+        cache_key = (kind, int(tmdb_id), lang.lower())
+        if cache_key in self._localized_title_cache:
+            return self._localized_title_cache[cache_key]
+
+        params, headers = self._auth_params_headers()
+        params["language"] = lang
+        url = f"{self.BASE_URL}/{kind}/{int(tmdb_id)}"
+        try:
+            async with self.session.get(
+                url, params=params, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
+            ) as resp:
+                if resp.status != 200:
+                    log.warning("TMDB localized title %s/%s (%s) failed: HTTP %s", kind, tmdb_id, lang, resp.status)
+                    return ""
+                payload = await resp.json()
+                title = str(payload.get("name" if kind == "tv" else "title") or "").strip()
+                self._localized_title_cache[cache_key] = title
+                return title
+        except Exception as exc:
+            log.warning("TMDB localized title %s/%s (%s) error: %s", kind, tmdb_id, lang, exc)
+            return ""
 
     async def fetch_genres(self, language: str = "en-US") -> list[dict[str, Any]]:
         """Fetch and merge official Movie + TV genres from TMDB API, sorted A-Z."""

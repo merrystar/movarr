@@ -370,6 +370,11 @@ class CategoryRule:
     arr_countries: list[str] = field(default_factory=list)
     auto_move: bool = True
     ai_criteria: str = ""
+    tmdb_language: str = ""
+
+    def effective_tmdb_language(self, fallback: str) -> str:
+        """Return this category's TMDB language override, or the global fallback."""
+        return self.tmdb_language.strip() or fallback
 
     @property
     def label(self) -> str:
@@ -482,6 +487,7 @@ class CategoryRule:
             arr_countries=normalize_country_codes(d.get("arr_countries")),
             auto_move=bool(d.get("auto_move", True)),
             ai_criteria=str(d.get("ai_criteria", "")).strip(),
+            tmdb_language=str(d.get("tmdb_language", "")).strip(),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -503,6 +509,7 @@ class CategoryRule:
             "arr_countries": list(self.arr_countries),
             "auto_move": self.auto_move,
             "ai_criteria": self.ai_criteria,
+            "tmdb_language": self.tmdb_language,
         }
 
 
