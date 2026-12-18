@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import json
 import logging
 import math
@@ -35,8 +34,37 @@ DEFAULT_IGNORE_NAMES_ORDER: tuple[str, ...] = (
 DEFAULT_IGNORE_NAMES = set(DEFAULT_IGNORE_NAMES_ORDER)
 
 
+def glob_to_regex(pattern: str) -> str:
+    """Convert a safe glob pattern supporting only '*' and '?' wildcards (literal '[' / ']') to a regex string."""
+    parts: list[str] = []
+    for ch in pattern:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == "?":
+            parts.append(".")
+        else:
+            parts.append(re.escape(ch))
+    return "".join(parts)
+
+
+def normalize_ignore_names(raw: Any) -> list[str]:
+    """Normalize ignore_names from either a list of strings or a legacy comma-separated string."""
+    items: list[str] = []
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(x).strip() for x in raw if str(x).strip()]
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
 def matches_ignore_pattern(name: str, patterns: Iterable[str]) -> bool:
-    """Match a filename/folder against ignore entries supporting exact names, glob wildcards, and /regex/."""
+    """Match a filename/folder against ignore entries supporting exact names, '*'/'?' globs, and /regex/."""
     low = (name or "").lower()
     if not low:
         return False
@@ -50,8 +78,8 @@ def matches_ignore_pattern(name: str, patterns: Iterable[str]) -> bool:
                     return True
             except re.error:
                 continue
-        elif any(ch in pat for ch in ("*", "?", "[")):
-            if fnmatch.fnmatchcase(low, pat.lower()):
+        elif "*" in pat or "?" in pat:
+            if re.fullmatch(glob_to_regex(pat), name, re.IGNORECASE):
                 return True
         elif low == pat.lower():
             return True
@@ -596,7 +624,7 @@ def default_settings_dict() -> dict[str, Any]:
             "media_dir": "",
             "web_ui_public_url": "",
             "move_backend": "",
-            "ignore_names": "",
+            "ignore_names": [],
             "ui_language": "en",
             "home_country": "United States",
             "tmdb_enabled": True,
@@ -819,6 +847,7 @@ class SettingsStore:
 
         # Normalize and clamp numeric settings on load/save
         gen = merged["general"]
+        gen["ignore_names"] = normalize_ignore_names(gen.get("ignore_names"))
         gen["scan_interval_sec"] = _clamp_int(
             gen.get("scan_interval_sec"), SCAN_INTERVAL_DEFAULT, SCAN_INTERVAL_MIN, SCAN_INTERVAL_MAX
         )
@@ -1012,10 +1041,9 @@ class SettingsStore:
         pub_url = str(gen.get("web_ui_public_url", "")).strip().rstrip("/")
         if pub_url:
             cfg.web_ui_public_url = pub_url
-        ign_raw = str(gen.get("ignore_names", "")).strip()
+        parsed_ign = set(normalize_ignore_names(gen.get("ignore_names")))
         env_extra_ign = {x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()}
-        if ign_raw:
-            parsed_ign = {x.strip() for x in ign_raw.split(",") if x.strip()}
+        if parsed_ign:
             cfg.ignore_names = DEFAULT_IGNORE_NAMES | parsed_ign
         else:
             cfg.ignore_names = DEFAULT_IGNORE_NAMES | env_extra_ign
@@ -1082,10 +1110,10 @@ class SettingsStore:
             payload["general"]["web_ui_public_url"] = cfg.web_ui_public_url
         if not str(payload["general"].get("move_backend", "")).strip():
             payload["general"]["move_backend"] = cfg.move_backend
-        if not str(payload["general"].get("ignore_names", "")).strip():
-            env_ign_str = ", ".join(sorted(x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()))
-            if env_ign_str:
-                payload["general"]["ignore_names"] = env_ign_str
+        if not payload["general"].get("ignore_names"):
+            env_ign_list = sorted(x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip())
+            if env_ign_list:
+                payload["general"]["ignore_names"] = env_ign_list
         if not str(payload["general"].get("tmdb_language", "")).strip():
             payload["general"]["tmdb_language"] = cfg.tmdb_language
         dc = payload.setdefault("interactive_bots", {}).setdefault("discord", {"enabled": True, "channel_id": ""})

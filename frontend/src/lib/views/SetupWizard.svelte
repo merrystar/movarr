@@ -138,7 +138,7 @@
               type="text"
               bind:value={username}
               autocomplete="username"
-              placeholder="admin"
+              placeholder="e.g. admin"
               class="field-input"
               required
             />

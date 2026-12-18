@@ -8,7 +8,7 @@ from typing import Any
 import aiohttp
 
 from ..classifiers import AIDecisionRouter, build_metadata_router, classify_item
-from ..core.config import CategoryRule, Config, SettingsStore
+from ..core.config import CategoryRule, Config, SettingsStore, matches_ignore_pattern
 from ..core.media_meta import (
     get_source_original_name,
     read_meta,
@@ -179,9 +179,10 @@ class ImportExistingMediaJob(BaseJob):
         skipped_items: list[dict[str, str]] = []
         already_managed = 0
         for full_path, src_rel, cat in all_targets:
-            # Skip items listed in Settings ignore_names or explicitly ignored in DB
-            if src_rel.name in self.cfg.ignore_names or src_rel.name in ignored_names:
-                reason = "In ignore_names list" if src_rel.name in self.cfg.ignore_names else "Ignored in DB"
+            # Skip items matching Settings ignore_names or explicitly ignored in DB
+            is_ign_name = matches_ignore_pattern(src_rel.name, self.cfg.ignore_names)
+            if is_ign_name or src_rel.name in ignored_names:
+                reason = "In ignore_names list" if is_ign_name else "Ignored in DB"
                 ctx.log("INFO", f"[SKIP] {src_rel} ({reason})")
                 skipped_items.append({"path": str(src_rel), "case": "Case 1 (Excluded)", "reason": reason})
                 ctx.inc_metric("skipped")

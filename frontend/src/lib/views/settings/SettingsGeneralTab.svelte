@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PatternTagInput from '../../components/PatternTagInput.svelte';
   import SearchableSelect from '../../components/SearchableSelect.svelte';
   import { buildUiLanguageOptions } from '../../i18n';
   import * as m from '../../../paraglide/messages';
@@ -72,7 +73,7 @@
         <input
           type="text"
           bind:value={settings.general.torrent_dir}
-          placeholder="/mnt/Torrent"
+          placeholder="e.g. /mnt/Torrent"
           class="field-input"
         />
       </div>
@@ -88,7 +89,7 @@
         <input
           type="text"
           bind:value={settings.general.media_dir}
-          placeholder="/mnt/Media"
+          placeholder="e.g. /mnt/Media"
           class="field-input"
         />
       </div>
@@ -134,16 +135,14 @@
       <div class="flex flex-col gap-1">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-xs font-medium text-ink-secondary">{m.general_ignored_names()}</span>
-          {#if isFromEnv('general.ignore_names', settings.general.ignore_names)}
+          {#if isFromEnv('general.ignore_names', (settings.general.ignore_names ?? []).join(', '))}
             <span class="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn-ink">{m.badge_from_env()}</span>
           {/if}
         </div>
         <span class="text-[11px] text-ink-muted">{m.general_ignored_names_desc()}</span>
-        <input
-          type="text"
-          bind:value={settings.general.ignore_names}
-          placeholder="e.g. Sample, *_TEMP_*, /^backup_/"
-          class="field-input"
+        <PatternTagInput
+          bind:values={settings.general.ignore_names}
+          placeholder={m.general_ignored_names_placeholder()}
         />
       </div>
 
@@ -158,7 +157,7 @@
         <input
           type="url"
           bind:value={settings.general.web_ui_public_url}
-          placeholder="http://192.168.1.10:8787"
+          placeholder="e.g. http://192.168.1.10:8787"
           class="field-input font-mono text-xs"
         />
       </div>

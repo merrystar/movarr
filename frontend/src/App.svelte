@@ -276,7 +276,10 @@
     if (sData.general.media_dir === undefined) sData.general.media_dir = '';
     if (sData.general.web_ui_public_url === undefined) sData.general.web_ui_public_url = '';
     if (!sData.general.move_backend) sData.general.move_backend = 'local';
-    if (sData.general.ignore_names === undefined) sData.general.ignore_names = '';
+    if (!Array.isArray(sData.general.ignore_names)) {
+      const rawIgn = typeof sData.general.ignore_names === 'string' ? (sData.general.ignore_names as string) : '';
+      sData.general.ignore_names = rawIgn ? rawIgn.split(',').map((x) => x.trim()).filter(Boolean) : [];
+    }
     if (!sData.general.ui_language) sData.general.ui_language = uiLanguage;
     if (!sData.general.home_country) sData.general.home_country = 'United States';
     if (sData.general.tmdb_enabled === undefined) sData.general.tmdb_enabled = true;

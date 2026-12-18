@@ -392,7 +392,7 @@
                     if (dragOverCatKey === catKey(cat, idx)) dragOverCatKey = null;
                   }}
                   ondrop={(e) => handleDestTokenDrop(e, cat)}
-                  placeholder="Movies/{'{country}'}"
+                  placeholder="e.g. Movies/{'{country}'}"
                   class={`field-input font-mono text-xs transition-shadow ${
                     hasDotPathSegments(cat.folder)
                       ? 'border-danger ring-2 ring-danger/20'
@@ -574,7 +574,7 @@
                               if (dragOverFolderCatKey === catKey(cat, idx)) dragOverFolderCatKey = null;
                             }}
                             ondrop={(e) => handleFolderTokenDrop(e, cat)}
-                            placeholder="{'{title}'} ({'{year}'})"
+                            placeholder="e.g. {'{title}'} ({'{year}'})"
                             class={`field-input font-mono text-xs transition-shadow ${
                               dragOverFolderCatKey === catKey(cat, idx) ? 'border-accent ring-2 ring-accent/25' : ''
                             }`}

@@ -838,7 +838,7 @@
           <input
             type="text"
             bind:value={schedCron}
-            placeholder="0 3 * * *"
+            placeholder="e.g. 0 3 * * *"
             class="field-input font-mono text-xs"
           />
           <span class="text-[11px] text-ink-muted">

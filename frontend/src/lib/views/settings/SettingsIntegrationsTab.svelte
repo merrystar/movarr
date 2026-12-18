@@ -281,7 +281,7 @@
             <input
               type="text"
               bind:value={settings.integrations.plex.url}
-              placeholder="http://127.0.0.1:32400"
+              placeholder="e.g. http://127.0.0.1:32400"
               class="field-input"
             />
           </div>
@@ -438,7 +438,7 @@
             <input
               type="text"
               bind:value={settings.integrations.radarr.url}
-              placeholder="http://127.0.0.1:7878"
+              placeholder="e.g. http://127.0.0.1:7878"
               class="field-input"
             />
           </div>
@@ -560,7 +560,7 @@
             <input
               type="text"
               bind:value={settings.integrations.sonarr.url}
-              placeholder="http://127.0.0.1:8989"
+              placeholder="e.g. http://127.0.0.1:8989"
               class="field-input"
             />
           </div>
@@ -702,7 +702,7 @@
             <input
               type="text"
               bind:value={settings.integrations.transmission.url}
-              placeholder="http://192.168.1.10:9091/transmission/rpc"
+              placeholder="e.g. http://192.168.1.10:9091/transmission/rpc"
               class="field-input"
             />
           </div>
@@ -802,7 +802,7 @@
             <input
               type="text"
               bind:value={settings.integrations.qbittorrent.url}
-              placeholder="http://192.168.1.10:8080"
+              placeholder="e.g. http://192.168.1.10:8080"
               class="field-input"
             />
           </div>
@@ -810,7 +810,7 @@
             secretKey="qbittorrent_api_key"
             label={m.int_qbit_api_key()}
             description={m.int_qbit_api_key_desc()}
-            placeholder="qbt_..."
+            placeholder="e.g. qbt_..."
             {secrets}
             draftValue={secretDrafts['qbittorrent_api_key']}
             oninput={(v) => setDraft('qbittorrent_api_key', v)}

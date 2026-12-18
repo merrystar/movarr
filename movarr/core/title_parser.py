@@ -284,8 +284,21 @@ def _clean_title_fragment(
     return re.sub(r"\s+", " ", s).strip(" -_+")
 
 
+def _glob_to_regex(pattern: str) -> str:
+    """Convert a safe glob supporting only '*' and '?' wildcards (literal '[' / ']') to a regex string."""
+    parts: list[str] = []
+    for ch in pattern:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == "?":
+            parts.append(".")
+        else:
+            parts.append(re.escape(ch))
+    return "".join(parts)
+
+
 def compile_adult_patterns(keywords: list[str]) -> list[re.Pattern[str]]:
-    """Compile user-editable adult keywords (plain text or '/regex/') into regex patterns."""
+    """Compile user-editable adult keywords (plain text, '*'/'?' globs, or '/regex/') into regex patterns."""
     compiled: list[re.Pattern[str]] = []
     for raw in keywords:
         token = str(raw).strip()
@@ -297,10 +310,13 @@ def compile_adult_patterns(keywords: list[str]) -> list[re.Pattern[str]]:
                 expr = token[1:-1].strip()
                 if expr:
                     compiled.append(re.compile(expr, re.IGNORECASE))
-            # Case 2: ASCII alphanumeric keyword -> apply word boundaries to avoid substring false positives
+            # Case 2: Safe glob wildcard ('*' / '?'; brackets treated literally)
+            elif "*" in token or "?" in token:
+                compiled.append(re.compile(_glob_to_regex(token), re.IGNORECASE))
+            # Case 3: ASCII alphanumeric keyword -> apply word boundaries to avoid substring false positives
             elif re.fullmatch(r"[a-zA-Z0-9 _-]+", token):
                 compiled.append(re.compile(rf"{_WB_L}{re.escape(token)}{_WB_R}", re.IGNORECASE))
-            # Case 3: Non-ASCII / symbol keyword -> literal case-insensitive match
+            # Case 4: Non-ASCII / symbol keyword -> literal case-insensitive match
             else:
                 compiled.append(re.compile(re.escape(token), re.IGNORECASE))
         except re.error:

@@ -103,7 +103,7 @@ export interface SettingsData {
     media_dir: string;
     web_ui_public_url: string;
     move_backend: string;
-    ignore_names: string;
+    ignore_names: string[];
     ui_language: string;
     home_country: string;
     tmdb_enabled: boolean;
@@ -363,9 +363,9 @@ export const NOTIF_SCHEMAS: Record<string, NotifSchema> = {
     label: 'Bark (iOS)',
     defaults: { server_url: 'https://api.day.app', device_key: '', group: 'Movarr', sound: '' },
     fields: [
-      { key: 'server_url', label: 'Server URL', placeholder: 'https://api.day.app' },
+      { key: 'server_url', label: 'Server URL', placeholder: 'e.g. https://api.day.app' },
       { key: 'device_key', label: 'Device Key', secret: true, placeholder: 'Your Bark device key' },
-      { key: 'group', label: 'Group (optional)', placeholder: 'Movarr' },
+      { key: 'group', label: 'Group (optional)', placeholder: 'e.g. Movarr' },
       { key: 'sound', label: 'Sound (optional)', placeholder: 'e.g. minuet' },
     ],
   },
@@ -388,7 +388,7 @@ export const NOTIF_SCHEMAS: Record<string, NotifSchema> = {
     label: 'ntfy',
     defaults: { server_url: 'https://ntfy.sh', topic: '', token: '' },
     fields: [
-      { key: 'server_url', label: 'Server URL', placeholder: 'https://ntfy.sh' },
+      { key: 'server_url', label: 'Server URL', placeholder: 'e.g. https://ntfy.sh' },
       { key: 'topic', label: 'Topic', placeholder: 'my-movarr-alerts' },
       { key: 'token', label: 'Access Token (optional)', secret: true, placeholder: 'tk_...' },
     ],
@@ -399,7 +399,7 @@ export const NOTIF_SCHEMAS: Record<string, NotifSchema> = {
     fields: [
       { key: 'server_url', label: 'Server URL', placeholder: 'https://gotify.example.com' },
       { key: 'app_token', label: 'App Token', secret: true, placeholder: 'Gotify app token' },
-      { key: 'priority', label: 'Priority (0-10)', type: 'number', placeholder: '5' },
+      { key: 'priority', label: 'Priority (0-10)', type: 'number', placeholder: 'e.g. 5' },
     ],
   },
   pushover: {

@@ -737,7 +737,7 @@
             <input
               type="text"
               bind:value={settings.interactive_bots.ntfy.server_url}
-              placeholder="https://ntfy.sh"
+              placeholder="e.g. https://ntfy.sh"
               class="field-input"
             />
           </div>

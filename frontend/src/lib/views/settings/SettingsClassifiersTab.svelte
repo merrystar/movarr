@@ -2,6 +2,7 @@
   import { ArrowDown, ArrowUp } from 'lucide-svelte';
   import Button from '../../components/Button.svelte';
   import Chip from '../../components/Chip.svelte';
+  import PatternTagInput from '../../components/PatternTagInput.svelte';
   import SearchableSelect from '../../components/SearchableSelect.svelte';
   import SecretField from '../../components/SecretField.svelte';
   import StatusBadge from '../../components/StatusBadge.svelte';
@@ -78,10 +79,6 @@
   // Metadata provider test state (tmdb / imdb)
   let testingService = $state<Record<string, boolean>>({});
   let testServiceResult = $state<Record<string, { ok: boolean; text: string }>>({});
-
-  // Adult guard keyword input state
-  let newAdultKeyword = $state('');
-  let newAdultIsRegex = $state(false);
 
   const titleParserMetaList = $derived(
     (localTitleParsers ?? runtimeDefaults.title_parsers) && (localTitleParsers ?? runtimeDefaults.title_parsers)!.length > 0
@@ -356,22 +353,6 @@
     const copy = [...settings.ai.providers];
     [copy[idx], copy[target]] = [copy[target], copy[idx]];
     settings.ai.providers = copy;
-  }
-
-  function isRegexKeyword(kw: string): boolean {
-    return kw.length >= 2 && kw.startsWith('/') && kw.endsWith('/');
-  }
-
-  function addAdultKeyword() {
-    let val = newAdultKeyword.trim();
-    if (!val) return;
-    if (newAdultIsRegex && !isRegexKeyword(val)) {
-      val = `/${val}/`;
-    }
-    if (!settings.adult_guard.keywords.includes(val)) {
-      settings.adult_guard.keywords = [...settings.adult_guard.keywords, val];
-    }
-    newAdultKeyword = '';
   }
 </script>
 
@@ -1057,68 +1038,10 @@
               {m.adult_guard_keywords_desc()}
             </span>
 
-            <div class="flex flex-wrap gap-1.5">
-              {#each settings.adult_guard.keywords as kw, idx (`${kw}-${idx}`)}
-                {@const isRe = isRegexKeyword(kw)}
-                <span
-                  class={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] ${
-                    isRe
-                      ? 'border-accent/40 bg-accent-soft text-accent-ink'
-                      : 'border-line bg-surface-muted text-ink-secondary'
-                  }`}
-                >
-                  {#if isRe}
-                    <span class="rounded bg-accent/15 px-1 text-[9px] font-bold uppercase tracking-wider text-accent">RE</span>
-                  {/if}
-                  <span>{kw}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${kw}`}
-                    onclick={() => {
-                      settings.adult_guard.keywords = settings.adult_guard.keywords.filter((_, i) => i !== idx);
-                    }}
-                    class="ml-0.5 text-ink-muted hover:text-danger-ink"
-                  >
-                    ×
-                  </button>
-                </span>
-              {/each}
-            </div>
-
-            <div class="flex gap-2">
-              <input
-                type="text"
-                bind:value={newAdultKeyword}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addAdultKeyword();
-                  }
-                }}
-                placeholder={m.adult_guard_keywords_placeholder()}
-                class="field-input flex-1 font-mono text-xs"
-              />
-              <button
-                type="button"
-                data-tooltip={m.adult_guard_regex_tip()}
-                aria-pressed={newAdultIsRegex}
-                onclick={() => { newAdultIsRegex = !newAdultIsRegex; }}
-                class={`h-[38px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold transition-colors ${
-                  newAdultIsRegex
-                    ? 'border-accent bg-accent-soft text-accent-ink'
-                    : 'border-line bg-surface-muted text-ink-muted hover:bg-surface-hover-strong hover:text-ink'
-                }`}
-              >
-                .*
-              </button>
-              <button
-                type="button"
-                onclick={addAdultKeyword}
-                class="h-[38px] shrink-0 rounded-lg border border-line bg-surface-muted px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover-strong"
-              >
-                {m.btn_add()}
-              </button>
-            </div>
+            <PatternTagInput
+              bind:values={settings.adult_guard.keywords}
+              placeholder={m.adult_guard_keywords_placeholder()}
+            />
           </div>
         </div>
       {/if}

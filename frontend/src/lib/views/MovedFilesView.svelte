@@ -264,7 +264,7 @@
   let plexmatchLoading = $state(false);
   let plexmatchSaving = $state(false);
   let plexmatchBatchFolder = $state('__all__');
-  let plexmatchBatchStart = $state('SP01');
+  let plexmatchBatchStart = $state('');
   let plexmatchShowPreview = $state(true);
   let plexignoreShowPreview = $state(false);
   let confirmDiscardPlexmatch = $state(false);
@@ -390,7 +390,7 @@
     plexmatchShowPreview = false;
     plexignoreShowPreview = false;
     plexmatchBatchFolder = '__all__';
-    plexmatchBatchStart = 'SP01';
+    plexmatchBatchStart = '';
     try {
       const res = await fetch(`/api/items/${encodeURIComponent(it.id)}/plexmatch`);
       const data = await res.json();
@@ -1815,7 +1815,7 @@
             <input
               type="text"
               bind:value={plexmatchBatchStart}
-              placeholder="SP01"
+              placeholder="e.g. SP01"
               class="field-input h-7 w-24 py-0 font-mono text-xs"
             />
           </label>

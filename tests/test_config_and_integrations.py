@@ -867,16 +867,26 @@ class TestConfigAndIntegrations(unittest.TestCase):
         from movarr.core.parser import count_video_files, is_sample_video, is_valid_video_file
         from movarr.core.plexmatch import build_episode_mapping_entries, plex_ignored_dir_segment
 
-        # 1. Ignore patterns: exact (case-insensitive), glob, and /regex/
+        # 1. Ignore patterns: exact (case-insensitive), safe '*'/'?' glob (literal brackets), and /regex/
+        from movarr.core.config import normalize_ignore_names
+        from movarr.core.title_parser import is_adult_suspect
+
         self.assertTrue(matches_ignore_pattern("thumbs.db", DEFAULT_IGNORE_NAMES))
         self.assertTrue(matches_ignore_pattern("$RECYCLE.BIN", DEFAULT_IGNORE_NAMES))
         self.assertTrue(matches_ignore_pattern("foo_UNPACK_bar", DEFAULT_IGNORE_NAMES))
         self.assertTrue(matches_ignore_pattern("job_FAILED_123", DEFAULT_IGNORE_NAMES))
         self.assertTrue(matches_ignore_pattern("temp_99.part", ["*.part"]))
+        self.assertTrue(matches_ignore_pattern("[ReinForce] Ep01.mkv", ["[ReinForce]*"]))
         self.assertTrue(matches_ignore_pattern("MyBackup2026", [r"/^mybackup\d+$/"]))
         self.assertFalse(matches_ignore_pattern("Normal.Movie.2024.mkv", DEFAULT_IGNORE_NAMES))
         # Invalid regex must not raise
         self.assertFalse(matches_ignore_pattern("test.mkv", ["/[unclosed/"]))
+        # Legacy comma string -> list normalization
+        self.assertEqual(normalize_ignore_names("Sample, *_TEMP_* , Sample"), ["Sample", "*_TEMP_*"])
+        # Adult keyword guard supports '*'/'?' globs with literal brackets
+        self.assertTrue(is_adult_suspect("[18+] My.Special.Video.mkv", ["[18+]*"]))
+        self.assertTrue(is_adult_suspect("FC2-PPV-1234567.mp4", ["fc2*ppv*"]))
+        self.assertFalse(is_adult_suspect("Regular.Anime.01.mkv", ["[18+]*", "fc2*ppv*"]))
 
         # 2. Plex-ignored directory detection
         self.assertEqual(plex_ignored_dir_segment("Extra/Umaru-chanS/SP01.mkv"), "Extra")
