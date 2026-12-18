@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +102,7 @@ class SyncPlexmatchJob(BaseJob):
         overwrite = bool(opts.get("overwrite", False))
 
         ctx.set_progress(0, 0, stage="Scanning", detail=str(self.cfg.media_dir))
-        targets = self._collect_tracked_targets()
+        targets = await asyncio.to_thread(self._collect_tracked_targets)
         total = len(targets)
         ctx.log("INFO", f"Found {total} tracked media folders to check for .plexmatch")
         ctx.set_progress(0, total, stage="Checking", detail="")
@@ -111,21 +112,26 @@ class SyncPlexmatchJob(BaseJob):
         already_ok = 0
 
         for idx, (full_dir, rel_path, db_row) in enumerate(targets, start=1):
-            if not overwrite and (full_dir / ".plexmatch").is_file():
+            pm_exists = await asyncio.to_thread((full_dir / ".plexmatch").is_file)
+            if not overwrite and pm_exists:
                 already_ok += 1
                 ctx.inc_metric("already_ok")
                 ctx.set_progress(idx, total, stage="Checking", detail=str(rel_path))
                 continue
 
             # Pure local metadata lookup: root .movarr.json first, child .movarr.json & DB fallback (zero external API calls)
-            meta = read_meta(full_dir) or {}
-            if not meta.get("title") or (meta.get("tmdb_id") is None and not meta.get("imdb_id")):
-                rec_dst = Path(str(db_row.get("dst_path") or "").strip())
-                if rec_dst.is_dir() and rec_dst != full_dir:
-                    child_meta = read_meta(rec_dst) or {}
-                    for k in ("title", "tmdb_id", "imdb_id", "media_type"):
-                        if not meta.get(k) and child_meta.get(k):
-                            meta[k] = child_meta[k]
+            def _load_meta() -> dict[str, Any]:
+                m_dict = dict(read_meta(full_dir) or {})
+                if not m_dict.get("title") or (m_dict.get("tmdb_id") is None and not m_dict.get("imdb_id")):
+                    rec_dst = Path(str(db_row.get("dst_path") or "").strip())
+                    if rec_dst.is_dir() and rec_dst != full_dir:
+                        child_meta = read_meta(rec_dst) or {}
+                        for k in ("title", "tmdb_id", "imdb_id", "media_type"):
+                            if not m_dict.get(k) and child_meta.get(k):
+                                m_dict[k] = child_meta[k]
+                return m_dict
+
+            meta = await asyncio.to_thread(_load_meta)
             c_title = str(meta.get("title") or db_row.get("matched_title") or "").strip()
             c_tmdb = meta.get("tmdb_id") if meta.get("tmdb_id") is not None else db_row.get("tmdb_id")
             c_imdb = str(meta.get("imdb_id") or db_row.get("imdb_id") or "").strip()
@@ -148,7 +154,8 @@ class SyncPlexmatchJob(BaseJob):
             else:
                 include_eps = str(meta.get("media_type") or "").lower() == "tv"
 
-            wrote = write_plexmatch_if_needed(
+            wrote = await asyncio.to_thread(
+                write_plexmatch_if_needed,
                 full_dir,
                 matched_title,
                 tmdb_id,
