@@ -41,6 +41,7 @@ class DownloadItem:
     upload_speed: int = 0        # bytes/sec
     eta_sec: int = -1
     save_path: str = ""
+    error_detail: str = ""
 
     @property
     def is_finished(self) -> bool:

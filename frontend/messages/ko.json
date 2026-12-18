@@ -368,6 +368,7 @@
   "downloads_state_completed": "완료",
   "downloads_state_paused": "일시정지",
   "downloads_state_checking": "검사 중",
+  "downloads_state_moving": "이동 중",
   "downloads_state_queued": "대기 중",
   "downloads_state_error": "오류",
   "downloads_state_in_queue": "분류 대기 중",

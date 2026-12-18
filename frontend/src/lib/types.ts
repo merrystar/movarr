@@ -200,7 +200,7 @@ export interface DownloadItem {
   id: string;
   backend: string;
   name: string;
-  status: 'downloading' | 'paused' | 'queued' | 'checking' | 'seeding' | 'completed' | 'error' | string;
+  status: 'downloading' | 'retrieving_metadata' | 'paused' | 'queued' | 'checking' | 'moving' | 'seeding' | 'completed' | 'error' | string;
   progress: number;
   size_bytes: number;
   downloaded_bytes: number;
@@ -208,6 +208,7 @@ export interface DownloadItem {
   upload_speed: number;
   eta_sec: number;
   save_path: string;
+  error_detail?: string;
   is_in_progress: boolean;
 }
 

@@ -165,7 +165,13 @@ class QBittorrentClient(BaseDownloadClient):
             items: list[DownloadItem] = []
             for t in data:
                 pct = float(t.get("progress") or 0.0)
-                st = _map_qbit_state(str(t.get("state") or ""), pct)
+                raw_st = str(t.get("state") or "")
+                st = _map_qbit_state(raw_st, pct)
+                err_detail = ""
+                if raw_st.strip().lower() == "missingfiles":
+                    err_detail = "Missing files"
+                elif st == "error":
+                    err_detail = raw_st.strip() or "Error"
                 eta = int(t.get("eta") if t.get("eta") is not None else -1)
                 if eta >= 8640000:  # qBittorrent infinity sentinel
                     eta = -1
@@ -181,6 +187,7 @@ class QBittorrentClient(BaseDownloadClient):
                         upload_speed=int(t.get("upspeed") or 0),
                         eta_sec=eta,
                         save_path=str(t.get("save_path") or ""),
+                        error_detail=err_detail,
                     )
                 )
             self.last_fetch_ok = True

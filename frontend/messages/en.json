@@ -366,6 +366,7 @@
   "downloads_state_completed": "Completed",
   "downloads_state_paused": "Paused",
   "downloads_state_checking": "Checking",
+  "downloads_state_moving": "Moving",
   "downloads_state_queued": "Queued",
   "downloads_state_error": "Error",
   "downloads_state_in_queue": "In Queue",

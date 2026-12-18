@@ -95,7 +95,7 @@ class TransmissionClient(BaseDownloadClient):
                 {
                     "fields": [
                         "id", "name", "status", "percentDone", "metadataPercentComplete", "totalSize",
-                        "rateDownload", "rateUpload", "eta", "downloadDir", "error",
+                        "rateDownload", "rateUpload", "eta", "downloadDir", "error", "errorString",
                     ]
                 },
             )
@@ -104,9 +104,10 @@ class TransmissionClient(BaseDownloadClient):
                 pct = float(t.get("percentDone") or 0.0)
                 raw_meta = t.get("metadataPercentComplete")
                 meta_pct = float(raw_meta) if raw_meta is not None else 1.0
+                has_err = int(t.get("error") or 0) > 0
                 st = (
                     "error"
-                    if int(t.get("error") or 0) > 0
+                    if has_err
                     else _map_transmission_status(int(t.get("status") or 0), pct, meta_pct)
                 )
                 effective_pct = meta_pct if st == "retrieving_metadata" else pct
@@ -122,6 +123,7 @@ class TransmissionClient(BaseDownloadClient):
                         upload_speed=int(t.get("rateUpload") or 0),
                         eta_sec=int(t.get("eta") if t.get("eta") is not None else -1),
                         save_path=str(t.get("downloadDir") or ""),
+                        error_detail=str(t.get("errorString") or "").strip() if has_err else "",
                     )
                 )
             self.last_fetch_ok = True

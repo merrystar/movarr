@@ -120,6 +120,8 @@
         return ['bg-surface-muted text-ink-muted', m.downloads_state_paused()];
       case 'checking':
         return ['bg-warn-soft text-warn-ink', m.downloads_state_checking()];
+      case 'moving':
+        return ['bg-warn-soft text-warn-ink', m.downloads_state_moving()];
       case 'queued':
         return ['bg-surface-muted text-ink-secondary', m.downloads_state_queued()];
       case 'error':
@@ -375,7 +377,7 @@
                     <div class="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-surface-muted">
                       <div
                         class={`h-full rounded-full transition-all ${
-                          pct >= 100 ? 'bg-success' : 'bg-accent'
+                          it.status === 'error' ? 'bg-danger' : pct >= 100 ? 'bg-success' : 'bg-accent'
                         }`}
                         style={`width: ${pct}%`}
                       ></div>
@@ -391,9 +393,17 @@
                 </td>
                 <td class="whitespace-nowrap px-3 py-2.5">
                   <div class="flex flex-col items-start gap-1">
-                    <span class={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}>
+                    <span
+                      class={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
+                      data-tooltip={it.status === 'error' && it.error_detail ? it.error_detail : undefined}
+                    >
                       {badgeLabel}
                     </span>
+                    {#if it.status === 'error' && it.error_detail}
+                      <span class="max-w-[200px] truncate text-[11px] text-danger-ink" data-tooltip={it.error_detail}>
+                        {it.error_detail}
+                      </span>
+                    {/if}
                     {#if pendingSet.has(it.name)}
                       <Chip variant="warn">{m.downloads_state_in_queue()}</Chip>
                     {/if}
