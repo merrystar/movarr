@@ -174,7 +174,7 @@
   "cat_folder_mode_label": "Folder Naming & Grouping",
   "cat_folder_mode_desc": "How release folders are organized at the destination. 'Wrap in Title Folder' groups multiple seasons under one series folder for Sonarr/Plex while preserving original folder names.",
   "cat_folder_mode_desc_keep": "Moves the release folder directly under the destination without renaming it. (<dest>/<original folder>)",
-  "cat_folder_mode_desc_rename": "Renames the release folder itself using the Title Folder Template below. (<dest>/<title folder>)",
+  "cat_folder_mode_desc_rename": "Renames the release folder itself using the title folder template below. If a folder with the same title already exists, a separate numbered folder or duplicate conflict occurs — not recommended for multi-season TV shows or multiple releases of the same title. (<dest>/<title folder>)",
   "cat_folder_mode_desc_wrap": "Wraps release folders under one title folder while preserving their original names — ideal for grouping multiple seasons for Sonarr/Plex. (<dest>/<title folder>/<original folder>)",
   "cat_folder_mode_keep": "Keep Original Name",
   "cat_folder_mode_rename": "Rename to Title Folder",
