@@ -279,6 +279,7 @@ export interface JobSnapshot {
   summary: Record<string, unknown>;
   error: string | null;
   logs: JobLogEntry[];
+  dry_run_cache?: { count: number; expires_in_sec: number } | null;
 }
 
 export interface SelectOption {

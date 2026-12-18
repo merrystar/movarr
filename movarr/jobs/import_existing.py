@@ -22,7 +22,15 @@ from ..core.parser import (
     resolve_folder_to_country,
 )
 from ..core.state import StateStore
-from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
+from .base import (
+    BaseJob,
+    DryRunClassificationCache,
+    JobRunContext,
+    build_result_groups,
+    make_path_cache_key,
+    make_result_group,
+    make_settings_fingerprint,
+)
 from .reorganize import _is_media_item_dir, resolve_category_scan_roots
 
 
@@ -125,6 +133,11 @@ class ImportExistingMediaJob(BaseJob):
         self.cfg = cfg
         self.settings = settings
         self.state = state
+        self._dry_run_cache = DryRunClassificationCache(ttl_sec=600.0)
+
+    def dry_run_cache_status(self) -> dict[str, Any] | None:
+        self.settings.reload_if_changed()
+        return self._dry_run_cache.status(make_settings_fingerprint(self.settings))
 
     @property
     def id(self) -> str:
@@ -206,6 +219,8 @@ class ImportExistingMediaJob(BaseJob):
         unmatched_items: list[dict[str, str]] = []
         error_items: list[dict[str, str]] = []
         error_count = 0
+        cache_hits = 0
+        settings_fp = make_settings_fingerprint(self.settings)
 
         async with aiohttp.ClientSession() as session:
             tmdb = build_metadata_router(self.cfg, self.settings, session)
@@ -214,7 +229,15 @@ class ImportExistingMediaJob(BaseJob):
             for idx, (full_path, src_rel, cat) in enumerate(unmanaged_targets, start=1):
                 ctx.set_progress(idx - 1, total, stage="Classifying", detail=str(src_rel))
                 try:
-                    res = await classify_item(full_path, self.cfg, self.settings, tmdb, ai)
+                    cache_key = make_path_cache_key(full_path, settings_fp, extra=cat.id)
+                    cached_res = None if dry_run else self._dry_run_cache.pop(cache_key)
+                    if cached_res is not None:
+                        res = cached_res
+                        cache_hits += 1
+                    else:
+                        res = await classify_item(full_path, self.cfg, self.settings, tmdb, ai)
+                        if dry_run:
+                            self._dry_run_cache.put(cache_key, res)
                 except Exception as exc:
                     error_count += 1
                     ctx.inc_metric("errors")
@@ -324,6 +347,8 @@ class ImportExistingMediaJob(BaseJob):
 
                 ctx.set_progress(idx, total, stage="Importing", detail=str(src_rel))
 
+        if cache_hits:
+            ctx.log("INFO", f"Reused {cache_hits} cached dry-run classification result(s)")
         ctx.set_progress(total, total, stage="Done", detail="")
         ctx.log(
             "INFO",

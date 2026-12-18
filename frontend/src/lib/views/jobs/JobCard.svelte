@@ -115,7 +115,7 @@
       {/if}
     </div>
 
-    <div class="flex shrink-0 flex-wrap items-center gap-2">
+    <div class="flex shrink-0 flex-wrap items-start gap-2">
       <Button
         variant="secondary"
         onclick={onopenschedule}
@@ -147,15 +147,26 @@
             <span>{m.jobs_dry_run()}</span>
           </Button>
         {/if}
-        <Button
-          variant="primary"
-          disabled={startingJobKey !== null}
-          title={m.jobs_tip_run_now()}
-          onclick={onrun}
-        >
-          <Play class="h-3.5 w-3.5" />
-          <span>{m.jobs_run_now()}</span>
-        </Button>
+        <div class="flex flex-col items-center">
+          <Button
+            variant="primary"
+            disabled={startingJobKey !== null}
+            title={m.jobs_tip_run_now()}
+            onclick={onrun}
+          >
+            <Play class="h-3.5 w-3.5" />
+            <span>{m.jobs_run_now()}</span>
+          </Button>
+          {#if job.dry_run_cache && job.dry_run_cache.count > 0}
+            {@const cacheMins = Math.max(1, Math.ceil(job.dry_run_cache.expires_in_sec / 60))}
+            <span
+              class="mt-0.5 cursor-help text-[10px] font-medium text-accent"
+              data-tooltip={m.jobs_cached_tip({ count: job.dry_run_cache.count, minutes: cacheMins })}
+            >
+              {m.jobs_cached_badge({ count: job.dry_run_cache.count })}
+            </span>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>

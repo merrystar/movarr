@@ -21,7 +21,15 @@ from ..core.media_meta import (
     resolve_moved_item_category,
 )
 from ..core.state import StateStore
-from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
+from .base import (
+    BaseJob,
+    DryRunClassificationCache,
+    JobRunContext,
+    build_result_groups,
+    make_path_cache_key,
+    make_result_group,
+    make_settings_fingerprint,
+)
 
 
 class RefreshMetadataJob(BaseJob):
@@ -51,6 +59,11 @@ class RefreshMetadataJob(BaseJob):
         self.cfg = cfg
         self.settings = settings
         self.state = state
+        self._dry_run_cache = DryRunClassificationCache(ttl_sec=600.0)
+
+    def dry_run_cache_status(self) -> dict[str, Any] | None:
+        self.settings.reload_if_changed()
+        return self._dry_run_cache.status(make_settings_fingerprint(self.settings))
 
     @property
     def id(self) -> str:
@@ -131,6 +144,8 @@ class RefreshMetadataJob(BaseJob):
         unchanged = 0
         skipped = 0
         errors = 0
+        cache_hits = 0
+        settings_fp = make_settings_fingerprint(self.settings)
         updated_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
         error_items: list[dict[str, str]] = []
@@ -159,15 +174,23 @@ class RefreshMetadataJob(BaseJob):
                             entry_meta = files_map.get(dst_path.name)
                             prev_meta = entry_meta if isinstance(entry_meta, dict) else {}
 
-                    res = await classify_item(dst_path, self.cfg, self.settings, tmdb, ai)
-                    if cat and res.tmdb_id and res.media_type in ("movie", "tv"):
-                        res_cat = self.settings.get_category(res.category) if res.category else None
-                        res_lang = res_cat.effective_tmdb_language(self.cfg.tmdb_language) if res_cat else self.cfg.tmdb_language
-                        cat_lang = cat.effective_tmdb_language(self.cfg.tmdb_language)
-                        if cat_lang.lower() != (res_lang or "").strip().lower():
-                            localized_title = await tmdb.fetch_localized_title(res.media_type, int(res.tmdb_id), cat_lang)
-                            if localized_title:
-                                res.matched_title = localized_title
+                    cache_key = make_path_cache_key(dst_path, settings_fp, extra=cat.id)
+                    cached_res = None if dry_run else self._dry_run_cache.pop(cache_key)
+                    if cached_res is not None:
+                        res = cached_res
+                        cache_hits += 1
+                    else:
+                        res = await classify_item(dst_path, self.cfg, self.settings, tmdb, ai)
+                        if cat and res.tmdb_id and res.media_type in ("movie", "tv"):
+                            res_cat = self.settings.get_category(res.category) if res.category else None
+                            res_lang = res_cat.effective_tmdb_language(self.cfg.tmdb_language) if res_cat else self.cfg.tmdb_language
+                            cat_lang = cat.effective_tmdb_language(self.cfg.tmdb_language)
+                            if cat_lang.lower() != (res_lang or "").strip().lower():
+                                localized_title = await tmdb.fetch_localized_title(res.media_type, int(res.tmdb_id), cat_lang)
+                                if localized_title:
+                                    res.matched_title = localized_title
+                        if dry_run:
+                            self._dry_run_cache.put(cache_key, res)
                     has_match = bool(res.tmdb_id or res.imdb_id or res.matched_title or res.origin_country)
                     if not has_match:
                         skipped += 1
@@ -313,6 +336,8 @@ class RefreshMetadataJob(BaseJob):
                 ctx.set_progress(idx, total, stage="Refreshing", detail=rel_str)
                 await asyncio.sleep(0)
 
+        if cache_hits:
+            ctx.log("INFO", f"Reused {cache_hits} cached dry-run classification result(s)")
         mode_lbl = "Dry-run complete" if dry_run else "Refresh Metadata complete"
         change_lbl = "planned" if dry_run else "refreshed"
         summary = f"{mode_lbl}: {refreshed} {change_lbl}, {unchanged} unchanged, {skipped} skipped, {errors} errors"

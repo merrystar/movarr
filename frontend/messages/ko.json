@@ -130,6 +130,8 @@
   "jobs_empty": "등록된 작업이 없습니다.",
   "jobs_dry_run": "미리보기",
   "jobs_run_now": "지금 실행",
+  "jobs_cached_badge": "캐시됨 ({count})",
+  "jobs_cached_tip": "최근 미리보기 결과({count}건)가 캐시되어 있습니다 (약 {minutes}분 남음). 지금 실행하면 외부 API를 다시 호출하지 않고 바로 반영합니다.",
   "jobs_stop": "중지",
   "jobs_stopping": "중지 중...",
   "jobs_logs": "작업 로그 ({count})",

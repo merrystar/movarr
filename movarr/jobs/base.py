@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
+import json
 from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
+from pathlib import Path
 import time
 from typing import Any, Awaitable, Callable
 
@@ -140,11 +143,72 @@ class JobRunContext:
             log.log(py_lvl, "[job:%s] %s", self.job_id, message)
 
 
+class DryRunClassificationCache:
+    """Short-TTL per-job in-memory cache for dry-run classification results."""
+
+    def __init__(self, ttl_sec: float = 600.0) -> None:
+        self.ttl_sec = ttl_sec
+        self._entries: dict[tuple[str, int, str, str], tuple[float, Any]] = {}
+
+    def _prune(self, now: float | None = None) -> None:
+        cur = time.monotonic() if now is None else now
+        expired = [k for k, (exp, _) in self._entries.items() if exp <= cur]
+        for k in expired:
+            del self._entries[k]
+
+    def put(self, key: tuple[str, int, str, str], value: Any) -> None:
+        now = time.monotonic()
+        self._prune(now)
+        self._entries[key] = (now + self.ttl_sec, value)
+
+    def pop(self, key: tuple[str, int, str, str]) -> Any | None:
+        now = time.monotonic()
+        item = self._entries.pop(key, None)
+        if item is None:
+            return None
+        exp, val = item
+        return val if exp > now else None
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def status(self, settings_fp: str) -> dict[str, Any] | None:
+        now = time.monotonic()
+        self._prune(now)
+        remaining = [exp - now for k, (exp, _) in self._entries.items() if k[2] == settings_fp]
+        if not remaining:
+            return None
+        return {
+            "count": len(remaining),
+            "expires_in_sec": int(max(1, min(remaining))),
+        }
+
+
+def make_settings_fingerprint(settings: Any) -> str:
+    """Compute a short deterministic hash of settings.data to invalidate stale dry-run cache."""
+    raw = getattr(settings, "data", {})
+    encoded = json.dumps(raw, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def make_path_cache_key(path: Path, settings_fp: str, extra: str = "") -> tuple[str, int, str, str]:
+    """Build a cache key bound to file path, mtime_ns, settings fingerprint, and optional scope."""
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    return (str(path), mtime_ns, settings_fp, extra)
+
+
 class BaseJob(ABC):
     """Abstract base class for all runnable maintenance/batch jobs."""
 
     supports_dry_run: bool = False
     option_flags: list[dict[str, Any]] = []
+
+    def dry_run_cache_status(self) -> dict[str, Any] | None:
+        """Return active dry-run cache metadata ({count, expires_in_sec}) if reusable."""
+        return None
 
     @property
     @abstractmethod
@@ -305,6 +369,7 @@ class JobManager:
             "summary": st.summary,
             "error": st.error,
             "logs": logs,
+            "dry_run_cache": job.dry_run_cache_status(),
         }
 
     def list_snapshots(self, log_limit: int = 80) -> list[dict[str, Any]]:

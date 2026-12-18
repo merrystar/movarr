@@ -1064,6 +1064,29 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertEqual(sched.options["category_ids"], ["anime_jp", "movies"])
             self.assertEqual(sched.to_dict()["options"]["category_ids"], ["anime_jp", "movies"])
 
+            # 4. DryRunClassificationCache stores per-settings results, consumes on pop, and invalidates on settings change
+            from movarr.jobs.base import DryRunClassificationCache, make_path_cache_key, make_settings_fingerprint
+
+            cache = DryRunClassificationCache(ttl_sec=60.0)
+            fp1 = make_settings_fingerprint(st)
+            k1 = make_path_cache_key(sample_file, fp1, extra="anime_jp")
+            cache.put(k1, res)
+            st_info = cache.status(fp1)
+            self.assertIsNotNone(st_info)
+            assert st_info is not None
+            self.assertEqual(st_info["count"], 1)
+
+            # Changing settings produces a different fingerprint -> old cache not reported as active
+            st.data["general"]["tmdb_language"] = "en-US"
+            fp2 = make_settings_fingerprint(st)
+            self.assertNotEqual(fp1, fp2)
+            self.assertIsNone(cache.status(fp2))
+
+            # Popping consumes the cached entry once
+            self.assertIs(cache.pop(k1), res)
+            self.assertIsNone(cache.pop(k1))
+            self.assertIsNone(cache.status(fp1))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,15 @@ from ..classifiers import AIDecisionRouter, Classification, build_metadata_route
 from ..core.config import Config, SettingsStore
 from ..core.state import StateStore
 from ..integrations import TransmissionClient
-from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
+from .base import (
+    BaseJob,
+    DryRunClassificationCache,
+    JobRunContext,
+    build_result_groups,
+    make_path_cache_key,
+    make_result_group,
+    make_settings_fingerprint,
+)
 
 MoveCallback = Callable[
     [str, str, str, bool, str | None, str, int | None],
@@ -37,6 +45,11 @@ class ProcessExistingInboxJob(BaseJob):
         self.state = state
         self._move_callback = move_callback
         self._prompt_callback = prompt_callback
+        self._dry_run_cache = DryRunClassificationCache(ttl_sec=600.0)
+
+    def dry_run_cache_status(self) -> dict[str, Any] | None:
+        self.settings.reload_if_changed()
+        return self._dry_run_cache.status(make_settings_fingerprint(self.settings))
 
     @property
     def id(self) -> str:
@@ -74,6 +87,8 @@ class ProcessExistingInboxJob(BaseJob):
         moved_items: list[dict[str, str]] = []
         skipped_items: list[dict[str, str]] = []
         error_items: list[dict[str, str]] = []
+        cache_hits = 0
+        settings_fp = make_settings_fingerprint(self.settings)
 
         async with aiohttp.ClientSession() as session:
             tmdb = build_metadata_router(self.cfg, self.settings, session)
@@ -89,7 +104,15 @@ class ProcessExistingInboxJob(BaseJob):
                     ctx.set_progress(idx, total, stage="Processing", detail=p.name)
                     continue
 
-                res = await classify_item(p, self.cfg, self.settings, tmdb, ai)
+                cache_key = make_path_cache_key(p, settings_fp)
+                cached_res = None if dry_run else self._dry_run_cache.pop(cache_key)
+                if cached_res is not None:
+                    res = cached_res
+                    cache_hits += 1
+                else:
+                    res = await classify_item(p, self.cfg, self.settings, tmdb, ai)
+                    if dry_run:
+                        self._dry_run_cache.put(cache_key, res)
                 ctx.log(
                     "INFO",
                     f"[{res.case_label}] {p.name} -> action={res.action} cat={res.category or '-'} ({res.reason})",
@@ -139,6 +162,8 @@ class ProcessExistingInboxJob(BaseJob):
                     ctx.inc_metric("pending")
                 ctx.set_progress(idx, total, stage="Processing", detail=p.name)
 
+        if cache_hits:
+            ctx.log("INFO", f"Reused {cache_hits} cached dry-run classification result(s)")
         ctx.set_progress(total, total, stage="Done", detail="")
         ctx.log("INFO", f"Finished (dry_run={dry_run}): {len(moved_items)} {'planned' if dry_run else 'moved'}, {len(skipped_items)} skipped/pending")
         return {

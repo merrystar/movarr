@@ -130,6 +130,8 @@
   "jobs_empty": "No jobs registered.",
   "jobs_dry_run": "Dry Run",
   "jobs_run_now": "Run Now",
+  "jobs_cached_badge": "Cached ({count})",
+  "jobs_cached_tip": "Recent dry-run results ({count} item(s)) are cached (~{minutes}m left). Running now reuses them without re-calling external APIs.",
   "jobs_stop": "Stop",
   "jobs_stopping": "Stopping...",
   "jobs_logs": "Job Logs ({count})",
