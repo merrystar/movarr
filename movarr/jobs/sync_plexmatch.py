@@ -6,7 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import Config, SettingsStore
-from ..core.media_meta import read_item_meta, read_meta, resolve_moved_item_category
+from ..core.media_meta import (
+    read_item_meta,
+    read_meta,
+    resolve_moved_item_category,
+    resolve_title_folder_path,
+)
 from ..core.state import StateStore
 from ..integrations import write_plexmatch_if_needed
 from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
@@ -62,8 +67,11 @@ class SyncPlexmatchJob(BaseJob):
                 continue
 
             # For wrapped series folders, target the parent series directory where .movarr.json & .plexmatch live
-            _, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
-            target_dir = meta_dir if (in_parent and meta_dir.is_dir()) else dst_path
+            target_dir = resolve_title_folder_path(dst_path, media_dir, cat, is_dir=True)
+            if target_dir == dst_path:
+                _, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
+                if in_parent and meta_dir.is_dir():
+                    target_dir = meta_dir
 
             if target_dir in seen_dirs:
                 continue
@@ -109,8 +117,15 @@ class SyncPlexmatchJob(BaseJob):
                 ctx.set_progress(idx, total, stage="Checking", detail=str(rel_path))
                 continue
 
-            # Pure local metadata lookup: .movarr.json first, DB fallback (zero external API calls)
+            # Pure local metadata lookup: root .movarr.json first, child .movarr.json & DB fallback (zero external API calls)
             meta = read_meta(full_dir) or {}
+            if not meta.get("title") or (meta.get("tmdb_id") is None and not meta.get("imdb_id")):
+                rec_dst = Path(str(db_row.get("dst_path") or "").strip())
+                if rec_dst.is_dir() and rec_dst != full_dir:
+                    child_meta = read_meta(rec_dst) or {}
+                    for k in ("title", "tmdb_id", "imdb_id", "media_type"):
+                        if not meta.get(k) and child_meta.get(k):
+                            meta[k] = child_meta[k]
             c_title = str(meta.get("title") or db_row.get("matched_title") or "").strip()
             c_tmdb = meta.get("tmdb_id") if meta.get("tmdb_id") is not None else db_row.get("tmdb_id")
             c_imdb = str(meta.get("imdb_id") or db_row.get("imdb_id") or "").strip()

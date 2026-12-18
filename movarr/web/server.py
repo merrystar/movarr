@@ -96,6 +96,7 @@ from ..core.media_meta import (
     read_meta,
     remove_folder_source,
     resolve_moved_item_category,
+    resolve_title_folder_path,
     set_plexmatch_episodes,
 )
 from ..core.mover import is_effectively_empty_dir
@@ -1244,15 +1245,26 @@ def create_fastapi_app(
                         and owner_cat is not None
                         and bool(owner_cat.write_plexmatch)
                     )
-                    has_custom_plexmatch = bool(
-                        can_edit_plexmatch
-                        and isinstance(meta, dict)
-                        and (
-                            (isinstance(meta.get("plexmatch_episodes"), dict) and bool(meta["plexmatch_episodes"]))
-                            or (isinstance(meta.get("plexignore_files"), list) and bool(meta["plexignore_files"]))
-                            or meta.get("plexmatch_include_episodes") is False
+                    if can_edit_plexmatch:
+                        pm_root = resolve_title_folder_path(dst_path, cfg.media_dir, owner_cat, is_dir=True)
+                        pm_meta = read_meta(pm_root) if pm_root != dst_path else meta
+                        pm_prefix = (
+                            f"{dst_path.relative_to(pm_root).as_posix().strip('/')}/"
+                            if pm_root != dst_path
+                            else ""
                         )
-                    )
+                        if isinstance(pm_meta, dict):
+                            ep_map = pm_meta.get("plexmatch_episodes") if isinstance(pm_meta.get("plexmatch_episodes"), dict) else {}
+                            ign_list = pm_meta.get("plexignore_files") if isinstance(pm_meta.get("plexignore_files"), list) else []
+                            if pm_prefix:
+                                has_ep = any(str(k).startswith(pm_prefix) for k in ep_map)
+                                has_ign = any(str(p).startswith(pm_prefix) for p in ign_list)
+                            else:
+                                has_ep = bool(ep_map)
+                                has_ign = bool(ign_list)
+                            has_custom_plexmatch = bool(
+                                has_ep or has_ign or pm_meta.get("plexmatch_include_episodes") is False
+                            )
                     if is_dir and isinstance(meta, dict):
                         srcs = meta.get("sources") if isinstance(meta.get("sources"), list) else []
                         if (
@@ -1357,14 +1369,39 @@ def create_fastapi_app(
         if not dst_path or not dst_path.is_dir():
             raise HTTPException(status_code=400, detail="Item destination is not an accessible directory")
 
-        def _inspect() -> dict[str, Any]:
+        def _resolve_plexmatch_context() -> tuple[Path, str, dict[str, Any]]:
+            owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories, is_dir_hint=True)
+            root_dir = resolve_title_folder_path(dst_path, cfg.media_dir, owner_cat, is_dir=True)
             meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
-            target_dir = meta_dir if (in_parent and meta_dir.is_dir()) else dst_path
-            meta_dict = meta or {}
+            if root_dir == dst_path and in_parent and meta_dir.is_dir():
+                root_dir = meta_dir
+            try:
+                scope_prefix = (
+                    dst_path.relative_to(root_dir).as_posix().strip("/")
+                    if root_dir != dst_path
+                    else ""
+                )
+            except ValueError:
+                scope_prefix = ""
+            root_meta = dict(read_meta(root_dir) or {})
+            if root_dir != dst_path and isinstance(meta, dict):
+                for k in ("title", "tmdb_id", "imdb_id", "media_type"):
+                    if not root_meta.get(k) and meta.get(k):
+                        root_meta[k] = meta[k]
+            return root_dir, scope_prefix, root_meta
+
+        def _inspect() -> dict[str, Any]:
+            target_dir, scope_prefix, meta_dict = _resolve_plexmatch_context()
             title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
-            entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            all_entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            scope_slash = f"{scope_prefix}/" if scope_prefix else ""
+            entries = (
+                [e for e in all_entries if str(e["rel_path"]).startswith(scope_slash)]
+                if scope_slash
+                else all_entries
+            )
             pm_path = target_dir / ".plexmatch"
             existing_text = ""
             if pm_path.is_file():
@@ -1381,7 +1418,7 @@ def create_fastapi_app(
                 title=title,
                 tmdb_id=int(tmdb_id) if tmdb_id else None,
                 imdb_id=imdb_id,
-                episode_entries=entries if include_episodes else [],
+                episode_entries=all_entries if include_episodes else [],
                 existing_content=existing_text,
             )
             pi_path = target_dir / ".plexignore"
@@ -1391,9 +1428,14 @@ def create_fastapi_app(
                     existing_pi_text = pi_path.read_text(encoding="utf-8")
                 except OSError:
                     existing_pi_text = ""
-            ignored_files = [str(e["rel_path"]) for e in entries if e.get("ignored")]
+            all_ignored = [str(e["rel_path"]) for e in all_entries if e.get("ignored")]
+            ignored_files = (
+                [p for p in all_ignored if p.startswith(scope_slash)]
+                if scope_slash
+                else all_ignored
+            )
             plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
-            plexignore_preview = build_plexignore_content(ignored_files, existing_content=existing_pi_text)
+            plexignore_preview = build_plexignore_content(all_ignored, existing_content=existing_pi_text)
             try:
                 rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
             except ValueError:
@@ -1461,23 +1503,63 @@ def create_fastapi_app(
         def _save() -> dict[str, Any]:
             from ..integrations import write_plexmatch_if_needed
 
+            owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories, is_dir_hint=True)
+            target_dir = resolve_title_folder_path(dst_path, cfg.media_dir, owner_cat, is_dir=True)
             meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
-            target_dir = meta_dir if (in_parent and meta_dir.is_dir()) else dst_path
-            meta_dict = meta or {}
+            if target_dir == dst_path and in_parent and meta_dir.is_dir():
+                target_dir = meta_dir
+            try:
+                scope_prefix = (
+                    dst_path.relative_to(target_dir).as_posix().strip("/")
+                    if target_dir != dst_path
+                    else ""
+                )
+            except ValueError:
+                scope_prefix = ""
+            scope_slash = f"{scope_prefix}/" if scope_prefix else ""
+
+            meta_dict = dict(read_meta(target_dir) or {})
+            if target_dir != dst_path and isinstance(meta, dict):
+                for k in ("title", "tmdb_id", "imdb_id", "media_type"):
+                    if not meta_dict.get(k) and meta.get(k):
+                        meta_dict[k] = meta[k]
             title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
             tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
             imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
 
+            # For wrapped folders, merge only this release folder's overrides into the series root .movarr.json
+            if scope_slash:
+                existing_eps = (
+                    dict(meta_dict.get("plexmatch_episodes") or {})
+                    if isinstance(meta_dict.get("plexmatch_episodes"), dict)
+                    else {}
+                )
+                merged_episodes = {k: v for k, v in existing_eps.items() if not str(k).startswith(scope_slash)}
+                for k, v in validated.items():
+                    if v:
+                        merged_episodes[k] = v
+                existing_ign = (
+                    [str(p) for p in (meta_dict.get("plexignore_files") or []) if str(p).strip()]
+                    if isinstance(meta_dict.get("plexignore_files"), list)
+                    else []
+                )
+                merged_ignored = sorted(
+                    {p for p in existing_ign if not p.startswith(scope_slash)} | set(cleaned_ignored)
+                )
+            else:
+                merged_episodes = validated
+                merged_ignored = cleaned_ignored
+
             set_plexmatch_episodes(
                 target_dir,
-                validated,
+                merged_episodes,
                 include_episodes=include_episodes,
-                ignored_files=cleaned_ignored,
+                ignored_files=merged_ignored,
             )
             wrote = False
             plexignore_status = "unchanged"
             if write_file:
-                plexignore_status = sync_plexignore_file(target_dir, cleaned_ignored)
+                plexignore_status = sync_plexignore_file(target_dir, merged_ignored)
                 if title and (tmdb_id or imdb_id):
                     wrote = write_plexmatch_if_needed(
                         target_dir,
@@ -1488,7 +1570,12 @@ def create_fastapi_app(
                         include_episodes=include_episodes,
                         video_exts=settings.video_extensions,
                     )
-            entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            all_entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+            entries = (
+                [e for e in all_entries if str(e["rel_path"]).startswith(scope_slash)]
+                if scope_slash
+                else all_entries
+            )
             pm_path = target_dir / ".plexmatch"
             existing_text = pm_path.read_text(encoding="utf-8") if pm_path.is_file() else ""
             custom_lines = extract_custom_plexmatch_lines(existing_text)
@@ -1496,13 +1583,18 @@ def create_fastapi_app(
                 title=title,
                 tmdb_id=int(tmdb_id) if tmdb_id else None,
                 imdb_id=imdb_id,
-                episode_entries=entries if include_episodes else [],
+                episode_entries=all_entries if include_episodes else [],
                 existing_content=existing_text,
             )
             pi_path = target_dir / ".plexignore"
             existing_pi_text = pi_path.read_text(encoding="utf-8") if pi_path.is_file() else ""
             plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
-            plexignore_preview = build_plexignore_content(cleaned_ignored, existing_content=existing_pi_text)
+            plexignore_preview = build_plexignore_content(merged_ignored, existing_content=existing_pi_text)
+            scoped_ignored = (
+                [p for p in merged_ignored if p.startswith(scope_slash)]
+                if scope_slash
+                else merged_ignored
+            )
             try:
                 rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
             except ValueError:
@@ -1515,7 +1607,7 @@ def create_fastapi_app(
                 "rel_dir": rel_dir,
                 "include_episodes": include_episodes,
                 "custom_lines": custom_lines,
-                "ignored_files": cleaned_ignored,
+                "ignored_files": scoped_ignored,
                 "plexignore_custom_lines": plexignore_custom_lines,
                 "plexignore_preview": plexignore_preview,
                 "entries": entries,

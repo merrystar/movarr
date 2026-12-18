@@ -1087,6 +1087,58 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertIsNone(cache.pop(k1))
             self.assertIsNone(cache.status(fp1))
 
+    def test_wrap_mode_title_folder_resolution_and_plexmatch_targets(self) -> None:
+        from movarr.core.config import CategoryRule
+        from movarr.core.media_meta import resolve_title_folder_path
+        from movarr.jobs.sync_plexmatch import SyncPlexmatchJob
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            st = SettingsStore(cfg.settings_file)
+            tv_cat = CategoryRule.from_dict({
+                "id": "tv_shows",
+                "name": "TV Shows",
+                "folder": "TV Shows/{country}",
+                "folder_mode": "wrap",
+                "write_plexmatch": True,
+                "tmdb_rule": {"enabled": True, "media_type": "tv"},
+            })
+            keep_cat = CategoryRule.from_dict({
+                "id": "movies",
+                "name": "Movies",
+                "folder": "Movies/{country}",
+                "folder_mode": "keep",
+                "write_plexmatch": True,
+                "tmdb_rule": {"enabled": True, "media_type": "movie"},
+            })
+            st.data["categories"] = [tv_cat.to_dict(), keep_cat.to_dict()]
+            st.save()
+
+            series_root = cfg.media_dir / "TV Shows" / "United States" / "Loki (2021)"
+            s01 = series_root / "Loki.S01.1080p"
+            s02 = series_root / "Loki.S02.1080p"
+            s01.mkdir(parents=True)
+            s02.mkdir(parents=True)
+
+            # Wrap mode resolves both season folders to the series root
+            self.assertEqual(resolve_title_folder_path(s01, cfg.media_dir, tv_cat), series_root)
+            self.assertEqual(resolve_title_folder_path(s02, cfg.media_dir, tv_cat), series_root)
+            # Passing the series root itself stays at the series root (never climbs to country bucket)
+            self.assertEqual(resolve_title_folder_path(series_root, cfg.media_dir, tv_cat), series_root)
+
+            # Keep mode keeps the item folder as-is
+            movie_dir = cfg.media_dir / "Movies" / "United States" / "Matrix.1999"
+            movie_dir.mkdir(parents=True)
+            self.assertEqual(resolve_title_folder_path(movie_dir, cfg.media_dir, keep_cat), movie_dir)
+
+            # SyncPlexmatchJob deduplicates both wrapped seasons to the single series root
+            state = StateStore(cfg.db_file)
+            state.set("Loki.S01.1080p", status="moved", category="TV Shows/United States", dst_path=str(s01), matched_title="Loki", tmdb_id=84958)
+            state.set("Loki.S02.1080p", status="moved", category="TV Shows/United States", dst_path=str(s02), matched_title="Loki", tmdb_id=84958)
+            job = SyncPlexmatchJob(cfg, st, state)
+            targets = job._collect_tracked_targets()
+            self.assertEqual([t[0] for t in targets], [series_root])
+
 
 if __name__ == "__main__":
     unittest.main()

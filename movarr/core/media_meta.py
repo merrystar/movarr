@@ -808,3 +808,48 @@ def compute_expected_dst(
         expected_dst = media_dir / expected_rel_dir / cur_path.name
 
     return (expected_dst != cur_path), expected_dst
+
+
+def resolve_title_folder_path(
+    dst_path: Path,
+    media_dir: Path,
+    cat: CategoryRule | None = None,
+    *,
+    is_dir: bool | None = None,
+) -> Path:
+    """Resolve the title/series root directory for a moved item.
+
+    For wrapped folders (`folder_mode == "wrap"`), a moved season/release folder lives at
+    `<bucket>/<Title (Year)>/<Season Release>/`, so its parent `<bucket>/<Title (Year)>`
+    is the series root used by Sonarr/Radarr and `.plexmatch`.
+    """
+    dir_flag = dst_path.is_dir() if is_dir is None else is_dir
+    if not dir_flag:
+        return dst_path.parent
+    parent = dst_path.parent
+    try:
+        rel_dst = dst_path.relative_to(media_dir)
+        rel_parent = parent.relative_to(media_dir)
+    except ValueError:
+        return dst_path
+    if not rel_parent.parts:
+        return dst_path
+
+    # Case 1: Parent directory already holds .movarr.json tracking this child as a wrapped folder
+    parent_meta = read_meta(parent)
+    if parent_meta and isinstance(parent_meta.get("sources"), list):
+        for src in parent_meta["sources"]:
+            if isinstance(src, dict) and (
+                (src.get("wrapped_folder") and str(src.get("leaf_name") or src.get("name") or "") == dst_path.name)
+                or str(src.get("leaf_name") or "") == dst_path.name
+            ):
+                return parent
+
+    # Case 2: Category uses folder_mode == "wrap" and dst_path sits one level below the title folder
+    # e.g. template "TV Shows/{country}" (2 segments) -> bucket (2) + title (1) + release (1) = 4 parts
+    if cat is not None and getattr(cat, "folder_mode", "keep") == "wrap":
+        tmpl_parts = [p for p in str(cat.folder or "").replace("\\", "/").strip("/").split("/") if p]
+        if len(rel_dst.parts) >= len(tmpl_parts) + 2:
+            return parent
+
+    return dst_path

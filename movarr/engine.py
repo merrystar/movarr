@@ -747,8 +747,15 @@ class MovarrEngine:
                     tvdb_id = None
                     if arr_type == "sonarr":
                         tvdb_id = await self.tmdb.fetch_tvdb_id(tmdb_id)
+                    try:
+                        arr_rel = title_folder_path.relative_to(self.cfg.media_dir)
+                        arr_rel_dir = arr_rel.parent.as_posix()
+                        arr_leaf = arr_rel.name
+                    except ValueError:
+                        arr_rel_dir = rel_dir
+                        arr_leaf = move_res.dest_name
                     arr_note = await self.arr.register_if_applicable(
-                        cat_for_arr, rel_dir, move_res.dest_name, resolved_origin_country or locale, tmdb_id, tvdb_id
+                        cat_for_arr, arr_rel_dir, arr_leaf, resolved_origin_country or locale, tmdb_id, tvdb_id
                     )
                     if arr_note:
                         notes.append(arr_note.strip(" ()"))

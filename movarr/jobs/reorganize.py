@@ -483,7 +483,10 @@ class ReorganizeMediaJob(BaseJob):
                             ctx.log("ERROR", f"[FAIL]    + sidecar {s_rel}: {sub_exc}")
                             error_items.append({"path": str(s_rel), "case": "Sidecar Move Error", "reason": str(sub_exc)})
 
-                    title_folder_abs = self.cfg.media_dir / (dst_rel if is_dir_item else move_parent_rel)
+                    is_wrapped_dir = bool(is_dir_item and cat.folder_mode == "wrap" and rendered_folder_name)
+                    title_folder_abs = self.cfg.media_dir / (
+                        move_parent_rel if (not is_dir_item or is_wrapped_dir) else dst_rel
+                    )
                     new_dst_abs = self.cfg.media_dir / dst_rel
                     if is_dir_item or rendered_folder_name:
                         if not is_dir_item:
@@ -492,7 +495,7 @@ class ReorganizeMediaJob(BaseJob):
                         has_existing_sources = bool(
                             existing_meta and isinstance(existing_meta.get("sources"), list) and existing_meta["sources"]
                         )
-                        if not has_existing_sources:
+                        if not has_existing_sources or is_wrapped_dir:
                             record_folder_source(
                                 title_folder_abs,
                                 source_name=src_rel.name,
@@ -509,6 +512,8 @@ class ReorganizeMediaJob(BaseJob):
                                 primary_genre=res.primary_genre,
                                 tmdb_id=res.tmdb_id,
                                 imdb_id=res.imdb_id,
+                                wrapped_folder=is_wrapped_dir,
+                                leaf_name=target_leaf_name if is_wrapped_dir else "",
                             )
                     else:
                         # Unwrapped loose file relocated to another bucket: migrate bucket-level .movarr.json['files']
@@ -549,8 +554,15 @@ class ReorganizeMediaJob(BaseJob):
 
                     if cat.arr_type in ("radarr", "sonarr") and res.tmdb_id and self.settings.integration_enabled(cat.arr_type):
                         tvdb_id = await tmdb.fetch_tvdb_id(res.tmdb_id) if cat.arr_type == "sonarr" else None
+                        try:
+                            arr_rel = title_folder_abs.relative_to(self.cfg.media_dir)
+                            arr_rel_dir = arr_rel.parent.as_posix()
+                            arr_leaf = arr_rel.name
+                        except ValueError:
+                            arr_rel_dir = dst_rel_dir.as_posix()
+                            arr_leaf = target_leaf_name if is_dir_item else rendered_folder_name or src_rel.name
                         await arr.register_if_applicable(
-                            cat, dst_rel_dir.as_posix(), target_leaf_name if is_dir_item else rendered_folder_name or src_rel.name, target_locale, res.tmdb_id, tvdb_id
+                            cat, arr_rel_dir, arr_leaf, target_locale, res.tmdb_id, tvdb_id
                         )
                     moved_items.append({"src": str(src_rel), "dst": str(dst_rel), "reason": res.reason})
                     moved_count += 1

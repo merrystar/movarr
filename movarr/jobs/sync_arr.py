@@ -9,7 +9,12 @@ import aiohttp
 
 from ..classifiers import build_metadata_router
 from ..core.config import CategoryRule, Config, SettingsStore
-from ..core.media_meta import read_meta, resolve_meta_country, resolve_moved_item_category
+from ..core.media_meta import (
+    read_meta,
+    resolve_meta_country,
+    resolve_moved_item_category,
+    resolve_title_folder_path,
+)
 from ..core.state import StateStore
 from ..integrations import ArrClient
 from ..integrations.clients import map_to_service_path
@@ -168,7 +173,7 @@ class SyncArrJob(BaseJob):
                     ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
                     continue
 
-                arr_target_path = dst_path if dst_path.is_dir() else dst_path.parent
+                arr_target_path = resolve_title_folder_path(dst_path, self.cfg.media_dir, cat)
                 try:
                     rel_item = arr_target_path.relative_to(self.cfg.media_dir)
                 except ValueError:
