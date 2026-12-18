@@ -535,12 +535,13 @@ class ArrClient:
 
         try:
             status, body = await _put_path(target_path)
+            is_ancestor_err, err_msg = _parse_arr_error(body, {"SeriesAncestorValidator"}) if status == 400 else (False, "")
             # Sonarr's SeriesAncestorValidator rejects changing a series path directly to an ancestor
             # of its own current path (e.g. moving from a season folder up to the series root).
             # Work around this via a non-destructive 2-step moveFiles=false PUT through a sibling temp path.
             if (
                 status == 400
-                and "ancestor" in body.lower()
+                and is_ancestor_err
                 and cur_path.startswith(target_path + "/")
             ):
                 temp_path = f"{target_path}__movarr_repath"
@@ -552,7 +553,8 @@ class ArrClient:
                 else:
                     status, body = t_status, t_body
             if status not in (200, 202):
-                log.warning("Sonarr path update failed for id=%s (HTTP %s): %s", series_id, status, body[:200])
+                _, final_err = _parse_arr_error(body, set())
+                log.warning("Sonarr path update failed for id=%s (HTTP %s): %s", series_id, status, final_err or err_msg)
                 return False
             await self._trigger_command("sonarr", {"name": "RescanSeries", "seriesId": int(series_id)})
             log.info("Updated Sonarr series id=%s path -> %s", series_id, target_path)
