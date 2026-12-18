@@ -100,7 +100,7 @@
   }
   let detectedHomeCountry = $state('United States');
   let detectedLanguage = $state('en-US');
-  let initialOpenJobId = $state<string | null>(null);
+  let initialJobFocus = $state<{ jobId: string; options?: Record<string, boolean | string[]> } | null>(null);
 
   function detectBrowserUiLanguage(): 'en' | 'ko' {
     try {
@@ -443,7 +443,10 @@
         return;
       }
       recommendations = recommendations.filter((r) => r.id !== rec.id);
-      initialOpenJobId = rec.job_id;
+      initialJobFocus = {
+        jobId: rec.job_id,
+        options: rec.dry_run_options && Object.keys(rec.dry_run_options).length > 0 ? { ...rec.dry_run_options } : undefined,
+      };
       switchMainTab('jobs');
       showToast(m.toast_rec_dry_run_started({ name: jobLabel }));
     } catch (err) {
@@ -896,7 +899,10 @@
     onrundryrun={runRecommendationDryRun}
     onopenjobs={(rec) => {
       recommendations = recommendations.filter((r) => r.id !== rec.id);
-      initialOpenJobId = rec.job_id;
+      initialJobFocus = {
+        jobId: rec.job_id,
+        options: rec.dry_run_options && Object.keys(rec.dry_run_options).length > 0 ? { ...rec.dry_run_options } : undefined,
+      };
       switchMainTab('jobs');
     }}
     ondismiss={(recId) => {
@@ -921,8 +927,8 @@
         <JobsView
           ontoast={showToast}
           categories={settings?.categories ?? []}
-          {initialOpenJobId}
-          onconsumeopenjob={() => { initialOpenJobId = null; }}
+          {initialJobFocus}
+          onconsumefocus={() => { initialJobFocus = null; }}
         />
       {:else if mainTab === 'settings' && settings}
         <SettingsView

@@ -12,13 +12,13 @@
   let {
     ontoast,
     categories = [],
-    initialOpenJobId = null,
-    onconsumeopenjob,
+    initialJobFocus = null,
+    onconsumefocus,
   }: {
     ontoast: (msg: string) => void;
     categories?: CategoryRule[];
-    initialOpenJobId?: string | null;
-    onconsumeopenjob?: () => void;
+    initialJobFocus?: { jobId: string; options?: Record<string, JobOptionValue> } | null;
+    onconsumefocus?: () => void;
   } = $props();
 
   let jobs = $state<JobSnapshot[]>([]);
@@ -43,9 +43,16 @@
   const hasRunningJob = $derived(jobs.some((j) => j.status === 'running'));
 
   $effect(() => {
-    if (initialOpenJobId) {
-      openDetailsByJob = { ...openDetailsByJob, [initialOpenJobId]: true };
-      onconsumeopenjob?.();
+    if (initialJobFocus) {
+      const { jobId, options } = initialJobFocus;
+      openDetailsByJob = { ...openDetailsByJob, [jobId]: true };
+      if (options && Object.keys(options).length > 0) {
+        jobOptionValues = {
+          ...jobOptionValues,
+          [jobId]: { ...(jobOptionValues[jobId] ?? {}), ...options },
+        };
+      }
+      onconsumefocus?.();
     }
   });
 
@@ -57,12 +64,19 @@
         const data = await res.json();
         jobs = Array.isArray(data.jobs) ? data.jobs : [];
         for (const job of jobs) {
-          if (job.options && job.options.length > 0 && !jobOptionValues[job.id]) {
-            const initOpts: Record<string, JobOptionValue> = {};
+          if (job.options && job.options.length > 0) {
+            const existing = jobOptionValues[job.id] ?? {};
+            let changed = !jobOptionValues[job.id];
+            const merged: Record<string, JobOptionValue> = { ...existing };
             for (const opt of job.options) {
-              initOpts[opt.key] = defaultOptionValue(opt);
+              if (!(opt.key in merged)) {
+                merged[opt.key] = defaultOptionValue(opt);
+                changed = true;
+              }
             }
-            jobOptionValues = { ...jobOptionValues, [job.id]: initOpts };
+            if (changed) {
+              jobOptionValues = { ...jobOptionValues, [job.id]: merged };
+            }
           }
           if (job.status === 'running') {
             if (openDetailsByJob[job.id] === undefined) {
