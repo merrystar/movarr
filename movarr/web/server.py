@@ -569,29 +569,26 @@ def create_fastapi_app(
             return False
         return False
 
-    @app.put("/api/settings", tags=["Settings"], summary="Update Settings", response_model=SettingsPayload, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
-    async def put_settings(body: SettingsPayload) -> dict[str, Any]:
-        payload = body.model_dump()
-        if not isinstance(payload, dict) or not payload.get("categories"):
-            raise HTTPException(status_code=400, detail="At least one category is required")
-        for raw_cat in payload.get("categories") or []:
-            if isinstance(raw_cat, dict) and has_dot_path_segments(str(raw_cat.get("folder") or "")):
-                cname = str(raw_cat.get("name") or raw_cat.get("id") or "Category")
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Category '{cname}': '.' and '..' path segments are not allowed in Destination Path Template",
-                )
-        prev_data = json.loads(json.dumps(settings.data))
-        old_cats = {c.id: c for c in settings.categories}
-        payload.pop("_runtime", None)
-        payload.pop("reorganize_recommended", None)
-        updated = settings.update(payload)
-        settings.apply_runtime_overrides(cfg)
-        if bot_hub:
-            await bot_hub.reload_from_settings()
+    def _evaluate_settings_recommendations(
+        *,
+        old_cats: dict[str, Any],
+        old_global_tmdb_lang: str,
+        settings: SettingsStore,
+        state: StateStore,
+        cfg: Config,
+    ) -> list[dict[str, Any]]:
+        """Centralized post-save banner evaluator for follow-up maintenance jobs."""
+        recs: list[dict[str, Any]] = []
+        moved_rows: list[dict[str, Any]] | None = None
 
-        # Detect categories whose Destination Path or Media Folder Name Template changed
-        changed_cats: list[Any] = []
+        def _get_moved_rows() -> list[dict[str, Any]]:
+            nonlocal moved_rows
+            if moved_rows is None:
+                moved_rows = state.list_items(status="moved")
+            return moved_rows
+
+        # Case 1: Destination Path or Media Folder Name Template changed -> recommend Reorganize Media
+        reorg_changed: list[tuple[Any, Any]] = []
         for new_c in settings.categories:
             old_c = old_cats.get(new_c.id)
             if not old_c:
@@ -602,15 +599,14 @@ def create_fastapi_app(
                 or old_c.folder_mode != new_c.folder_mode
                 or old_c.title_folder_template != new_c.title_folder_template
             ):
-                changed_cats.append((old_c, new_c))
+                reorg_changed.append((old_c, new_c))
 
-        reorg_rec: dict[str, Any] | None = None
-        if changed_cats:
-            changed_ids = {nc.id for _, nc in changed_cats}
-            old_bases = {oc.id: (oc.base_folder or oc.folder).strip("/") for oc, _ in changed_cats}
-            new_by_id = {nc.id: nc for _, nc in changed_cats}
+        if reorg_changed:
+            changed_ids = {nc.id for _, nc in reorg_changed}
+            old_bases = {oc.id: (oc.base_folder or oc.folder).strip("/") for oc, _ in reorg_changed}
+            new_by_id = {nc.id: nc for _, nc in reorg_changed}
             count = 0
-            for rec in state.list_items(status="moved"):
+            for rec in _get_moved_rows():
                 owner = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
                 if owner is None:
                     cat_rel = str(rec.get("category") or "").strip("/")
@@ -631,8 +627,11 @@ def create_fastapi_app(
 
             has_existing = False
             if count == 0:
-                for old_c, new_c in changed_cats:
-                    for b in {(new_c.base_folder or new_c.folder).strip("/"), (old_c.base_folder or old_c.folder).strip("/")}:
+                for old_c, new_c in reorg_changed:
+                    for b in {
+                        (new_c.base_folder or new_c.folder).strip("/"),
+                        (old_c.base_folder or old_c.folder).strip("/"),
+                    }:
                         if b and _has_top_level_media(cfg.media_dir / b):
                             has_existing = True
                             break
@@ -640,11 +639,85 @@ def create_fastapi_app(
                         break
 
             if count > 0 or has_existing:
-                reorg_rec = {
+                recs.append({
+                    "id": "reorganize_media",
+                    "job_id": "reorganize_media",
                     "count": count,
                     "has_existing": has_existing,
-                    "categories": [nc.name for _, nc in changed_cats],
-                }
+                    "categories": [nc.name for _, nc in reorg_changed],
+                    "category_ids": [nc.id for _, nc in reorg_changed],
+                    "dry_run_options": {},
+                })
+
+        # Case 2: Effective TMDB language changed for one or more metadata-enabled categories -> recommend Refresh Metadata
+        new_global_tmdb_lang = cfg.tmdb_language
+        lang_changed_cats: list[Any] = []
+        for new_c in settings.categories:
+            if new_c.is_adult_category or not new_c.tmdb_rule.enabled:
+                continue
+            old_c = old_cats.get(new_c.id)
+            if not old_c:
+                continue
+            old_eff = old_c.effective_tmdb_language(old_global_tmdb_lang).strip().lower()
+            new_eff = new_c.effective_tmdb_language(new_global_tmdb_lang).strip().lower()
+            if old_eff != new_eff:
+                lang_changed_cats.append(new_c)
+
+        if lang_changed_cats:
+            lang_ids = {c.id for c in lang_changed_cats}
+            lang_count = 0
+            for rec in _get_moved_rows():
+                owner = resolve_moved_item_category(rec, cfg.media_dir, settings.categories)
+                if owner and owner.id in lang_ids:
+                    lang_count += 1
+            if lang_count > 0:
+                cat_id_list = [c.id for c in lang_changed_cats]
+                recs.append({
+                    "id": "refresh_metadata",
+                    "job_id": "refresh_metadata",
+                    "count": lang_count,
+                    "has_existing": False,
+                    "categories": [c.name for c in lang_changed_cats],
+                    "category_ids": cat_id_list,
+                    "dry_run_options": {
+                        "incomplete_only": False,
+                        "unmatched_only": False,
+                        "category_ids": cat_id_list,
+                    },
+                })
+
+        return recs
+
+    @app.put("/api/settings", tags=["Settings"], summary="Update Settings", response_model=SettingsPayload, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
+    async def put_settings(body: SettingsPayload) -> dict[str, Any]:
+        payload = body.model_dump()
+        if not isinstance(payload, dict) or not payload.get("categories"):
+            raise HTTPException(status_code=400, detail="At least one category is required")
+        for raw_cat in payload.get("categories") or []:
+            if isinstance(raw_cat, dict) and has_dot_path_segments(str(raw_cat.get("folder") or "")):
+                cname = str(raw_cat.get("name") or raw_cat.get("id") or "Category")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Category '{cname}': '.' and '..' path segments are not allowed in Destination Path Template",
+                )
+        prev_data = json.loads(json.dumps(settings.data))
+        old_cats = {c.id: c for c in settings.categories}
+        old_global_tmdb_lang = cfg.tmdb_language
+        payload.pop("_runtime", None)
+        payload.pop("reorganize_recommended", None)
+        payload.pop("recommendations", None)
+        updated = settings.update(payload)
+        settings.apply_runtime_overrides(cfg)
+        if bot_hub:
+            await bot_hub.reload_from_settings()
+
+        recommendations = _evaluate_settings_recommendations(
+            old_cats=old_cats,
+            old_global_tmdb_lang=old_global_tmdb_lang,
+            settings=settings,
+            state=state,
+            cfg=cfg,
+        )
 
         changed_sections = [
             k for k in updated if k not in ("version", "configured") and updated.get(k) != prev_data.get(k)
@@ -654,8 +727,8 @@ def create_fastapi_app(
         else:
             log.info("Updated settings via WebUI (no changes)")
         res_payload = settings.effective_settings_payload(cfg)
-        if reorg_rec is not None:
-            res_payload["reorganize_recommended"] = reorg_rec
+        if recommendations:
+            res_payload["recommendations"] = recommendations
         return res_payload
 
     @app.get("/api/countries", tags=["Reference"], summary="List Countries", response_model=CountriesResponse)

@@ -368,9 +368,9 @@ class JobRunRequest(BaseModel):
         False,
         description="Preview planned changes without modifying files, .movarr.json, or DB records (when supported by the job).",
     )
-    options: dict[str, bool] = Field(
+    options: dict[str, bool | list[str]] = Field(
         default_factory=dict,
-        description="Optional per-job boolean flags (e.g. ignore_cached_meta, overwrite, full_sync, prune_missing).",
+        description="Optional per-job options (booleans or string lists such as category_ids).",
     )
 
 
@@ -381,7 +381,10 @@ class JobScheduleRequest(BaseModel):
         "on_changes_or_error",
         description="Notification policy for scheduled runs.",
     )
-    options: dict[str, bool] = Field(default_factory=dict, description="Job option flags used for scheduled runs.")
+    options: dict[str, bool | list[str]] = Field(
+        default_factory=dict,
+        description="Job options used for scheduled runs.",
+    )
 
 
 class JobSnapshotModel(BaseModel):

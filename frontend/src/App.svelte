@@ -11,7 +11,9 @@
   import Modal from './lib/components/Modal.svelte';
   import PasswordInput from './lib/components/PasswordInput.svelte';
   import PasswordStrength from './lib/components/PasswordStrength.svelte';
+  import RecommendationBanner from './lib/components/RecommendationBanner.svelte';
   import TooltipHost from './lib/components/TooltipHost.svelte';
+  import { formatJobName } from './lib/views/jobs/jobFormatters';
   import JobsView from './lib/views/JobsView.svelte';
   import LoginView from './lib/views/LoginView.svelte';
   import MovedFilesView from './lib/views/MovedFilesView.svelte';
@@ -22,11 +24,11 @@
     DEFAULT_GENRE_LIST,
     type GenreInfo,
     type LogEntry,
-    type ReorganizeRecommendation,
     type RuntimeDefaults,
     type SecretSummary,
     type SelectOption,
     type SettingsData,
+    type SettingsRecommendation,
     type TrackedItem,
   } from './lib/types';
 
@@ -190,8 +192,8 @@
   let items = $state<TrackedItem[]>([]);
   let itemCounts = $state<Record<string, number>>({});
   let existingBannerDismissed = $state(false);
-  let reorganizeRecommended = $state<ReorganizeRecommendation | null>(null);
-  let runningReorgDryRun = $state(false);
+  let recommendations = $state<SettingsRecommendation[]>([]);
+  let runningRecId = $state<string | null>(null);
 
   let aiModelsByKey = $state<Record<string, string[]>>({});
   let aiModelsLoadingByKey = $state<Record<string, boolean>>({});
@@ -423,27 +425,31 @@
     }
   }
 
-  async function runRecommendedReorgDryRun() {
-    runningReorgDryRun = true;
+  async function runRecommendationDryRun(rec: SettingsRecommendation) {
+    runningRecId = rec.id;
+    const jobLabel = formatJobName({ id: rec.job_id });
     try {
-      const res = await fetch('/api/jobs/reorganize_media/run', {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(rec.job_id)}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dry_run: true }),
+        body: JSON.stringify({
+          dry_run: true,
+          options: rec.dry_run_options ?? {},
+        }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        showToast(m.toast_reorg_dry_run_failed({ detail: String(data.detail || res.status) }));
+        showToast(m.toast_rec_dry_run_failed({ name: jobLabel, detail: String(data.detail || res.status) }));
         return;
       }
-      reorganizeRecommended = null;
-      initialOpenJobId = 'reorganize_media';
+      recommendations = recommendations.filter((r) => r.id !== rec.id);
+      initialOpenJobId = rec.job_id;
       switchMainTab('jobs');
-      showToast(m.toast_reorg_dry_run_started());
+      showToast(m.toast_rec_dry_run_started({ name: jobLabel }));
     } catch (err) {
       showToast(m.err_request({ error: String(err) }));
     } finally {
-      runningReorgDryRun = false;
+      runningRecId = null;
     }
   }
 
@@ -592,13 +598,20 @@
           return false;
         }
         const rawUpdated = await res.json();
-        const rec = rawUpdated.reorganize_recommended as ReorganizeRecommendation | undefined;
+        const recs = Array.isArray(rawUpdated.recommendations)
+          ? (rawUpdated.recommendations as SettingsRecommendation[])
+          : [];
+        delete rawUpdated.recommendations;
         delete rawUpdated.reorganize_recommended;
         const updated = normalizeSettings(rawUpdated);
         settings = updated;
         savedSettingsJson = JSON.stringify(updated);
-        if (rec && (rec.count > 0 || rec.has_existing)) {
-          reorganizeRecommended = rec;
+        if (recs.length > 0) {
+          const byId = new Map(recommendations.map((r) => [r.id, r]));
+          for (const rec of recs) {
+            byId.set(rec.id, rec);
+          }
+          recommendations = Array.from(byId.values());
         }
       }
 
@@ -877,49 +890,19 @@
   </div>
 {:else}
 <main class="mx-auto max-w-5xl px-4 py-5 pb-16">
-  {#if reorganizeRecommended}
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3">
-      <div class="min-w-0">
-        <div class="text-xs font-semibold text-accent-ink">{m.reorg_banner_title()}</div>
-        <div class="mt-0.5 text-xs text-ink-secondary">
-          {#if reorganizeRecommended.count > 0}
-            {m.reorg_banner_desc_count({
-              categories: reorganizeRecommended.categories.join(', '),
-              count: reorganizeRecommended.count,
-            })}
-          {:else}
-            {m.reorg_banner_desc_existing({
-              categories: reorganizeRecommended.categories.join(', '),
-            })}
-          {/if}
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={runningReorgDryRun}
-          onclick={runRecommendedReorgDryRun}
-          class="h-[32px] rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
-        >
-          {m.reorg_banner_dry_run()}
-        </button>
-        <button
-          type="button"
-          onclick={() => { reorganizeRecommended = null; initialOpenJobId = 'reorganize_media'; switchMainTab('jobs'); }}
-          class="h-[32px] rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover"
-        >
-          {m.reorg_banner_open_jobs()}
-        </button>
-        <button
-          type="button"
-          onclick={() => { reorganizeRecommended = null; }}
-          class="h-[32px] rounded-lg px-2.5 text-xs font-medium text-ink-muted hover:text-ink"
-        >
-          {m.reorg_banner_dismiss()}
-        </button>
-      </div>
-    </div>
-  {/if}
+  <RecommendationBanner
+    {recommendations}
+    runningId={runningRecId}
+    onrundryrun={runRecommendationDryRun}
+    onopenjobs={(rec) => {
+      recommendations = recommendations.filter((r) => r.id !== rec.id);
+      initialOpenJobId = rec.job_id;
+      switchMainTab('jobs');
+    }}
+    ondismiss={(recId) => {
+      recommendations = recommendations.filter((r) => r.id !== recId);
+    }}
+  />
   {#key mainTab}
     <div class="page-enter">
       {#if mainTab === 'queue' || mainTab === 'history'}
@@ -937,6 +920,7 @@
       {:else if mainTab === 'jobs'}
         <JobsView
           ontoast={showToast}
+          categories={settings?.categories ?? []}
           {initialOpenJobId}
           onconsumeopenjob={() => { initialOpenJobId = null; }}
         />

@@ -1052,6 +1052,18 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertEqual(res_same.matched_title, "우마루짱")
             self.assertEqual(localized_calls, [])
 
+            # 3. JobScheduleRule preserves list[str] options (e.g. category_ids) alongside booleans
+            from movarr.core.config import JobScheduleRule
+
+            sched = JobScheduleRule.from_dict({
+                "enabled": True,
+                "cron": "0 3 * * *",
+                "options": {"incomplete_only": False, "category_ids": ["anime_jp", "movies"]},
+            })
+            self.assertEqual(sched.options["incomplete_only"], False)
+            self.assertEqual(sched.options["category_ids"], ["anime_jp", "movies"])
+            self.assertEqual(sched.to_dict()["options"]["category_ids"], ["anime_jp", "movies"])
+
 
 if __name__ == "__main__":
     unittest.main()

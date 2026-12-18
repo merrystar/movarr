@@ -39,6 +39,12 @@ class RefreshMetadataJob(BaseJob):
             "label": "Only refresh not-matched items (no TMDB/IMDb ID)",
             "default": False,
         },
+        {
+            "key": "category_ids",
+            "type": "categories",
+            "label": "Target Categories",
+            "default": [],
+        },
     ]
 
     def __init__(self, cfg: Config, settings: SettingsStore, state: StateStore) -> None:
@@ -75,6 +81,12 @@ class RefreshMetadataJob(BaseJob):
         opts = options or {}
         incomplete_only = bool(opts.get("incomplete_only", True))
         unmatched_only = bool(opts.get("unmatched_only", False))
+        raw_cat_ids = opts.get("category_ids")
+        target_cat_ids = (
+            {str(c).strip() for c in raw_cat_ids if str(c).strip()}
+            if isinstance(raw_cat_ids, list)
+            else set()
+        )
         media_dir = self.cfg.media_dir
 
         if not media_dir.is_dir():
@@ -98,6 +110,8 @@ class RefreshMetadataJob(BaseJob):
             cat = resolve_moved_item_category(rec, media_dir, self.settings.categories)
             if not cat or cat.is_adult_category or not cat.tmdb_rule.enabled:
                 continue
+            if target_cat_ids and cat.id not in target_cat_ids:
+                continue
             if incomplete_only or unmatched_only:
                 is_inc = is_meta_incomplete(rec, media_dir, cat=cat) if incomplete_only else False
                 is_unm = is_meta_unmatched(rec, media_dir, cat=cat) if unmatched_only else False
@@ -106,9 +120,10 @@ class RefreshMetadataJob(BaseJob):
             targets.append((rec, dst_path, cat))
 
         total = len(targets)
+        cat_desc = ",".join(sorted(target_cat_ids)) if target_cat_ids else "all"
         ctx.log(
             "INFO",
-            f"Found {total} tracked item(s) to refresh metadata (incomplete_only={incomplete_only}, unmatched_only={unmatched_only})",
+            f"Found {total} tracked item(s) to refresh metadata (incomplete_only={incomplete_only}, unmatched_only={unmatched_only}, categories={cat_desc})",
         )
         ctx.set_progress(0, total, stage="Refreshing", detail="")
 

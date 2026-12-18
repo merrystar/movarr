@@ -296,7 +296,7 @@ class JobScheduleRule:
     enabled: bool = False
     cron: str = "0 3 * * *"
     notify_policy: Literal["on_changes_or_error", "always", "on_error", "never"] = "on_changes_or_error"
-    options: dict[str, bool] = field(default_factory=dict)
+    options: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "JobScheduleRule":
@@ -310,7 +310,15 @@ class JobScheduleRule:
             policy_raw if policy_raw in ("on_changes_or_error", "always", "on_error", "never") else "on_changes_or_error"  # type: ignore[assignment]
         )
         raw_opts = raw.get("options") if isinstance(raw.get("options"), dict) else {}
-        opts = {str(k): bool(v) for k, v in raw_opts.items() if str(k).strip()}
+        opts: dict[str, Any] = {}
+        for k, v in raw_opts.items():
+            key = str(k).strip()
+            if not key:
+                continue
+            if isinstance(v, list):
+                opts[key] = [str(item).strip() for item in v if str(item).strip()]
+            else:
+                opts[key] = bool(v)
         return cls(
             enabled=bool(raw.get("enabled", False)),
             cron=cron_str,

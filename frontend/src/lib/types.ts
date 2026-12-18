@@ -213,10 +213,16 @@ export interface DownloadItem {
   is_in_progress: boolean;
 }
 
-export interface ReorganizeRecommendation {
+export type JobOptionValue = boolean | string[];
+
+export interface SettingsRecommendation {
+  id: 'reorganize_media' | 'refresh_metadata' | string;
+  job_id: string;
   count: number;
   has_existing: boolean;
   categories: string[];
+  category_ids: string[];
+  dry_run_options: Record<string, JobOptionValue>;
 }
 
 export interface LogEntry {
@@ -243,14 +249,15 @@ export interface JobProgress {
 export interface JobOptionFlag {
   key: string;
   label: string;
-  default?: boolean;
+  type?: 'boolean' | 'categories';
+  default?: JobOptionValue;
 }
 
 export interface JobScheduleConfig {
   enabled: boolean;
   cron: string;
   notify_policy: 'on_changes_or_error' | 'always' | 'on_error' | 'never';
-  options: Record<string, boolean>;
+  options: Record<string, JobOptionValue>;
 }
 
 export interface JobSnapshot {
