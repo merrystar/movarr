@@ -1029,58 +1029,72 @@ class SettingsStore:
     def integration_enabled(self, name: str) -> bool:
         return bool(self.data.get("integrations", {}).get(name, {}).get("enabled", True))
 
+    # Single source of truth for WebUI <-> Config <-> .env runtime overrides:
+    # (settings_path, cfg_attr, env_var_name, kind)
+    _RUNTIME_OVERRIDE_SPECS: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
+        (("general", "torrent_dir"), "torrent_dir", "INBOX_DIR", "path"),
+        (("general", "media_dir"), "media_dir", "MEDIA_DIR", "path"),
+        (("general", "web_ui_public_url"), "web_ui_public_url", "WEB_UI_PUBLIC_URL", "url"),
+        (("general", "tmdb_language"), "tmdb_language", "TMDB_LANGUAGE", "str"),
+        (("general", "move_backend"), "move_backend", "MOVE_BACKEND", "move_backend"),
+        (("integrations", "plex", "url"), "plex_url", "PLEX_URL", "str"),
+        (("integrations", "radarr", "url"), "radarr_url", "RADARR_URL", "str"),
+        (("integrations", "sonarr", "url"), "sonarr_url", "SONARR_URL", "str"),
+        (("integrations", "transmission", "url"), "transmission_url", "TRANSMISSION_URL", "str"),
+        (("integrations", "qbittorrent", "url"), "qbittorrent_url", "QBITTORRENT_URL", "str"),
+        (("integrations", "transmission", "inbox_root"), "transmission_inbox_root", "TRANSMISSION_INBOX_ROOT", "str"),
+        (("integrations", "qbittorrent", "inbox_root"), "qbittorrent_inbox_root", "QBITTORRENT_INBOX_ROOT", "str"),
+    )
+
+    @staticmethod
+    def _get_nested(data: dict[str, Any], path: tuple[str, ...]) -> Any:
+        cur: Any = data
+        for key in path:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
+    @staticmethod
+    def _set_nested(data: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+        cur: dict[str, Any] = data
+        for key in path[:-1]:
+            nxt = cur.get(key)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                cur[key] = nxt
+            cur = nxt
+        cur[path[-1]] = value
+
     def apply_runtime_overrides(self, cfg: "Config") -> None:
-        """Apply WebUI path and URL overrides and keep category folders relative to media_dir."""
-        gen = self.data.get("general", {})
-        tdir = str(gen.get("torrent_dir", "")).strip()
-        if tdir:
-            cfg.torrent_dir = Path(tdir)
-        mdir = str(gen.get("media_dir", "")).strip()
-        if mdir:
-            cfg.media_dir = Path(mdir)
-        pub_url = str(gen.get("web_ui_public_url", "")).strip().rstrip("/")
-        if pub_url:
-            cfg.web_ui_public_url = pub_url
-        parsed_ign = set(normalize_ignore_names(gen.get("ignore_names")))
-        env_extra_ign = {x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()}
-        if parsed_ign:
-            cfg.ignore_names = DEFAULT_IGNORE_NAMES | parsed_ign
-        else:
-            cfg.ignore_names = DEFAULT_IGNORE_NAMES | env_extra_ign
-        tlang = str(gen.get("tmdb_language", "")).strip()
-        if tlang:
-            cfg.tmdb_language = tlang
-        mb = str(gen.get("move_backend", "")).strip().lower()
-        if mb in ("local", "symlink", "ssh_linux", "ssh_windows"):
-            cfg.move_backend = mb
-        ints = self.data.get("integrations", {})
-        env_defaults: dict[str, str] | None = getattr(cfg, "_env_integration_defaults", None)
+        """Apply WebUI path and URL overrides (restoring original .env defaults when cleared) and normalize category folders."""
+        env_defaults: dict[str, Any] | None = getattr(cfg, "_env_defaults", None)
         if env_defaults is None:
             env_defaults = {
-                "plex_url": cfg.plex_url,
-                "radarr_url": cfg.radarr_url,
-                "sonarr_url": cfg.sonarr_url,
-                "transmission_url": cfg.transmission_url,
-                "qbittorrent_url": cfg.qbittorrent_url,
-                "transmission_inbox_root": cfg.transmission_inbox_root,
-                "qbittorrent_inbox_root": cfg.qbittorrent_inbox_root,
+                cfg_attr: getattr(cfg, cfg_attr)
+                for _, cfg_attr, _, _ in self._RUNTIME_OVERRIDE_SPECS
             }
-            setattr(cfg, "_env_integration_defaults", env_defaults)
-        for name, attr in (
-            ("plex", "plex_url"),
-            ("radarr", "radarr_url"),
-            ("sonarr", "sonarr_url"),
-            ("transmission", "transmission_url"),
-            ("qbittorrent", "qbittorrent_url"),
-        ):
-            url_val = str(ints.get(name, {}).get("url", "")).strip()
-            setattr(cfg, attr, url_val if url_val else env_defaults.get(attr, ""))
-        for name, attr in (
-            ("transmission", "transmission_inbox_root"),
-            ("qbittorrent", "qbittorrent_inbox_root"),
-        ):
-            ir_val = str(ints.get(name, {}).get("inbox_root", "")).strip()
-            setattr(cfg, attr, ir_val if ir_val else env_defaults.get(attr, ""))
+            setattr(cfg, "_env_defaults", env_defaults)
+
+        for path, cfg_attr, _, kind in self._RUNTIME_OVERRIDE_SPECS:
+            raw = str(self._get_nested(self.data, path) or "").strip()
+            if kind == "path":
+                val: Any = Path(raw) if raw else env_defaults[cfg_attr]
+            elif kind == "url":
+                cleaned = raw.rstrip("/")
+                val = cleaned if cleaned else env_defaults[cfg_attr]
+            elif kind == "move_backend":
+                low = raw.lower()
+                val = low if low in ("local", "symlink", "ssh_linux", "ssh_windows") else env_defaults[cfg_attr]
+            else:
+                val = raw if raw else env_defaults[cfg_attr]
+            setattr(cfg, cfg_attr, val)
+
+        gen = self.data.get("general", {})
+        parsed_ign = set(normalize_ignore_names(gen.get("ignore_names")))
+        env_extra_ign = {x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()}
+        cfg.ignore_names = DEFAULT_IGNORE_NAMES | (parsed_ign if parsed_ign else env_extra_ign)
+
         # Normalize absolute category folders under media_dir back to clean relative subfolders
         changed = False
         for c in self.data.get("categories", []):
@@ -1102,58 +1116,28 @@ class SettingsStore:
     def effective_settings_payload(self, cfg: "Config") -> dict[str, Any]:
         """Return settings populated with active env values for non-secret path/URL/ID fields."""
         payload = json.loads(json.dumps(self.data))
-        if not str(payload["general"].get("torrent_dir", "")).strip():
-            payload["general"]["torrent_dir"] = str(cfg.torrent_dir)
-        if not str(payload["general"].get("media_dir", "")).strip():
-            payload["general"]["media_dir"] = str(cfg.media_dir)
-        if not str(payload["general"].get("web_ui_public_url", "")).strip():
-            payload["general"]["web_ui_public_url"] = cfg.web_ui_public_url
-        if not str(payload["general"].get("move_backend", "")).strip():
-            payload["general"]["move_backend"] = cfg.move_backend
+        env_values: dict[str, str] = {}
+
+        for path, cfg_attr, env_name, _ in self._RUNTIME_OVERRIDE_SPECS:
+            if not str(self._get_nested(payload, path) or "").strip():
+                cfg_val = getattr(cfg, cfg_attr)
+                if cfg_val:
+                    self._set_nested(payload, path, str(cfg_val))
+            ev = os.environ.get(env_name, "").strip()
+            if ev:
+                env_values[".".join(path)] = ev
+
         if not payload["general"].get("ignore_names"):
             env_ign_list = sorted(x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip())
             if env_ign_list:
                 payload["general"]["ignore_names"] = env_ign_list
-        if not str(payload["general"].get("tmdb_language", "")).strip():
-            payload["general"]["tmdb_language"] = cfg.tmdb_language
         dc = payload.setdefault("interactive_bots", {}).setdefault("discord", {"enabled": True, "channel_id": ""})
         if not str(dc.get("channel_id", "")).strip() and cfg.discord_channel_id:
             dc["channel_id"] = str(cfg.discord_channel_id)
-        ints = payload.setdefault("integrations", {})
-        for name, cfg_val in (
-            ("plex", cfg.plex_url),
-            ("radarr", cfg.radarr_url),
-            ("sonarr", cfg.sonarr_url),
-            ("transmission", cfg.transmission_url),
-            ("qbittorrent", cfg.qbittorrent_url),
-        ):
-            sec = ints.setdefault(name, {"enabled": name != "qbittorrent", "url": ""})
-            if not str(sec.get("url", "")).strip() and cfg_val:
-                sec["url"] = cfg_val
-        for name, cfg_val in (
-            ("transmission", cfg.transmission_inbox_root),
-            ("qbittorrent", cfg.qbittorrent_inbox_root),
-        ):
-            sec = ints.setdefault(name, {"enabled": name != "qbittorrent", "url": "", "restrict_to_inbox": False, "inbox_root": ""})
-            if not str(sec.get("inbox_root", "")).strip() and cfg_val:
-                sec["inbox_root"] = cfg_val
-        env_values: dict[str, str] = {}
         for field_key, env_name in (
-            ("general.torrent_dir", "INBOX_DIR"),
-            ("general.media_dir", "MEDIA_DIR"),
-            ("general.web_ui_public_url", "WEB_UI_PUBLIC_URL"),
-            ("general.move_backend", "MOVE_BACKEND"),
-            ("general.tmdb_language", "TMDB_LANGUAGE"),
             ("general.title_parser", "TITLE_PARSER"),
             ("general.custom_title_parser", "CUSTOM_TITLE_PARSER"),
             ("interactive_bots.discord.channel_id", "DISCORD_CHANNEL_ID"),
-            ("integrations.plex.url", "PLEX_URL"),
-            ("integrations.radarr.url", "RADARR_URL"),
-            ("integrations.sonarr.url", "SONARR_URL"),
-            ("integrations.transmission.url", "TRANSMISSION_URL"),
-            ("integrations.transmission.inbox_root", "TRANSMISSION_INBOX_ROOT"),
-            ("integrations.qbittorrent.url", "QBITTORRENT_URL"),
-            ("integrations.qbittorrent.inbox_root", "QBITTORRENT_INBOX_ROOT"),
         ):
             ev = os.environ.get(env_name, "").strip()
             if ev:

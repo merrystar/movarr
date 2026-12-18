@@ -713,6 +713,8 @@
   "plexmatch_plex_ignored_dir_badge": "Plex가 {dir}/ 무시",
   "plexmatch_plex_ignored_dir_tip": "Plex 스캐너는 '{dir}/' 폴더를 건너뜁니다. 매핑 후 저장하면 원본 폴더는 건드리지 않고 _MovarrLinks/에 상대 심볼릭 링크를 자동 생성해 Plex가 인식하도록 연결합니다.",
   "plexmatch_plex_ignored_banner": "Plex가 무시하는 폴더({dirs}) 안의 매핑된 파일은 저장 시 원본 폴더를 건드리지 않고 _MovarrLinks/에 상대 심볼릭 링크로 자동 연결됩니다.",
+  "plexmatch_bridged_badge": "_MovarrLinks",
+  "plexmatch_bridged_tip": "원본 폴더를 건드리지 않고 Plex가 스캔할 수 있도록 {path} 상대 심볼릭 링크로 연결되어 있습니다.",
   "plexmatch_sample_badge": "샘플",
   "plexmatch_col_file": "상대 경로",
   "plexmatch_col_source": "출처",

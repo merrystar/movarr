@@ -947,9 +947,13 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertTrue(bridge_srt.is_symlink())
             self.assertEqual(os.readlink(bridge_mkv), "../Extra/Show - SP01.mkv")
             self.assertTrue(bridge_mkv.is_file())
-            # _MovarrLinks must not be double-counted or re-listed in entries
+            # _MovarrLinks must not be double-counted or re-listed in entries, and bridged=True is reported
             self.assertEqual(count_video_files(show_dir), 2)
-            self.assertNotIn("_MovarrLinks/Show - SP01.mkv", {e["rel_path"] for e in build_episode_mapping_entries(show_dir)})
+            entries_after = build_episode_mapping_entries(show_dir, manual_overrides={"Extra/Show - SP01.mkv": "SP01"})
+            by_rel_after = {e["rel_path"]: e for e in entries_after}
+            self.assertNotIn("_MovarrLinks/Show - SP01.mkv", by_rel_after)
+            self.assertTrue(by_rel_after["Extra/Show - SP01.mkv"]["bridged"])
+            self.assertFalse(by_rel_after["Show - 01.mkv"]["bridged"])
 
             rendered = build_plexmatch_content(title="Show", tmdb_id=1234, episode_entries=entries)
             self.assertIn("ep: SP01: _MovarrLinks/Show - SP01.mkv", rendered)
@@ -959,6 +963,17 @@ class TestConfigAndIntegrations(unittest.TestCase):
             clean_stats = sync_plexmatch_bridges(show_dir, unmapped_entries)
             self.assertGreaterEqual(clean_stats["removed"], 2)
             self.assertFalse((show_dir / "_MovarrLinks").exists())
+
+            # 5. Clearing general WebUI override restores original .env/default value instead of keeping previous override
+            cfg_env = _make_cfg(td)
+            orig_inbox = cfg_env.torrent_dir
+            st_env = SettingsStore(cfg_env.settings_file)
+            st_env.data["general"]["torrent_dir"] = str(Path(td) / "custom_inbox")
+            st_env.apply_runtime_overrides(cfg_env)
+            self.assertEqual(cfg_env.torrent_dir, Path(td) / "custom_inbox")
+            st_env.data["general"]["torrent_dir"] = ""
+            st_env.apply_runtime_overrides(cfg_env)
+            self.assertEqual(cfg_env.torrent_dir, orig_inbox)
 
 
 if __name__ == "__main__":

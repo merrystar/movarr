@@ -237,6 +237,7 @@
     is_sample?: boolean;
     plex_ignored_dir?: string;
     bridge_rel_path?: string;
+    bridged?: boolean;
   }
   interface PlexmatchModalData {
     item_id: string;
@@ -1879,9 +1880,15 @@
                 <tr class="hover:bg-surface-hover">
                   <td class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}>
                     <div>{entry.rel_path}</div>
-                    {#if (entry.plex_ignored_dir && !isIgnored) || entry.is_sample}
+                    {#if (entry.plex_ignored_dir && !isIgnored) || entry.bridged || entry.is_sample}
                       <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
-                        {#if entry.plex_ignored_dir && !isIgnored}
+                        {#if entry.bridged && !isIgnored}
+                          <span data-tooltip={m.plexmatch_bridged_tip({ path: entry.bridge_rel_path || '_MovarrLinks/' })}>
+                            <Chip variant="accent" shape="tag">
+                              {m.plexmatch_bridged_badge()}
+                            </Chip>
+                          </span>
+                        {:else if entry.plex_ignored_dir && !isIgnored}
                           <span data-tooltip={m.plexmatch_plex_ignored_dir_tip({ dir: entry.plex_ignored_dir })}>
                             <Chip variant="warn" shape="tag">
                               {m.plexmatch_plex_ignored_dir_badge({ dir: entry.plex_ignored_dir })}

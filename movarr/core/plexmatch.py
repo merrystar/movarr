@@ -367,6 +367,7 @@ def build_episode_mapping_entries(
                 "is_sample": is_sample,
                 "plex_ignored_dir": ignored_dir,
                 "bridge_rel_path": bridge_rel,
+                "bridged": bool(bridge_rel and (target_dir / bridge_rel).is_symlink()),
             }
         )
     return entries

@@ -711,6 +711,8 @@
   "plexmatch_plex_ignored_dir_badge": "Plex ignores {dir}/",
   "plexmatch_plex_ignored_dir_tip": "Plex's scanner skips '{dir}/' folders. When mapped and saved, Movarr automatically creates a relative symlink in _MovarrLinks/ so Plex can scan it without modifying the original folder.",
   "plexmatch_plex_ignored_banner": "Mapped file(s) inside Plex-ignored folder(s) ({dirs}) will be automatically bridged via relative symlinks in _MovarrLinks/ when saved, keeping original folders untouched.",
+  "plexmatch_bridged_badge": "_MovarrLinks",
+  "plexmatch_bridged_tip": "Linked via relative symlink at {path} so Plex can scan it without modifying the original folder.",
   "plexmatch_sample_badge": "Sample",
   "plexmatch_col_file": "Relative File Path",
   "plexmatch_col_source": "Source",
