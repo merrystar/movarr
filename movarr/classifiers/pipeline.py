@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from ..core.config import Config, SettingsStore
+from ..core.config import Config, SettingsStore, matches_ignore_pattern
 from ..core.parser import (
     count_video_files,
     render_destination_path_with_missing,
@@ -140,7 +140,7 @@ async def _classify_item_core(
     video_exts = settings.video_extensions
 
     # Case 1: Excluded items (hidden files, ignore list, non-video files/folders)
-    if name.startswith(".") or name in cfg.ignore_names:
+    if name.startswith(".") or matches_ignore_pattern(name, cfg.ignore_names):
         return Classification("skip", "Case 1 (Excluded)", reason="Hidden or ignored name")
 
     video_count = count_video_files(path, video_exts)

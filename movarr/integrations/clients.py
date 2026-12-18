@@ -42,7 +42,12 @@ def write_plexmatch_if_needed(
 ) -> bool:
     """Create (or safely merge when overwrite=True) a .plexmatch file inside a media folder."""
     from ..core.media_meta import read_meta
-    from ..core.plexmatch import build_episode_mapping_entries, build_plexmatch_content, sync_plexignore_file
+    from ..core.plexmatch import (
+        build_episode_mapping_entries,
+        build_plexmatch_content,
+        sync_plexignore_file,
+        sync_plexmatch_bridges,
+    )
 
     clean_imdb = str(imdb_id or "").strip()
     if (not tmdb_id and not clean_imdb) or not title or not target_dir.is_dir():
@@ -66,6 +71,7 @@ def write_plexmatch_if_needed(
         if include_episodes
         else []
     )
+    sync_plexmatch_bridges(target_dir, episode_entries, dry_run=dry_run)
     content = build_plexmatch_content(
         title=title,
         tmdb_id=tmdb_id,

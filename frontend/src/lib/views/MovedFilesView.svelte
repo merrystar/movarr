@@ -234,6 +234,9 @@
     effective_hint: string;
     source: 'auto' | 'manual' | 'unmapped' | 'ignored';
     ignored: boolean;
+    is_sample?: boolean;
+    plex_ignored_dir?: string;
+    bridge_rel_path?: string;
   }
   interface PlexmatchModalData {
     item_id: string;
@@ -300,7 +303,7 @@
       for (const e of plexmatchData.entries) {
         if (plexmatchIgnored[e.rel_path]) continue;
         const val = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
-        if (val) epLines.push(`ep: ${val}: ${e.rel_path}`);
+        if (val) epLines.push(`ep: ${val}: ${e.bridge_rel_path || e.rel_path}`);
       }
       if (epLines.length > 0) {
         lines.push('');
@@ -1845,6 +1848,19 @@
           </div>
         {/if}
 
+        {@const plexIgnoredMappedDirs = Array.from(
+          new Set(
+            plexmatchData.entries
+              .filter((e) => e.plex_ignored_dir && !plexmatchIgnored[e.rel_path] && (plexmatchDraft[e.rel_path] ?? '').trim())
+              .map((e) => `${e.plex_ignored_dir}/`)
+          )
+        )}
+        {#if plexIgnoredMappedDirs.length > 0}
+          <div class="rounded-lg border border-warn-ink/20 bg-warn-soft px-3 py-2 text-xs font-medium text-warn-ink">
+            ⚠️ {m.plexmatch_plex_ignored_banner({ dirs: plexIgnoredMappedDirs.join(', ') })}
+          </div>
+        {/if}
+
         <div class="max-h-72 overflow-y-auto rounded-lg border border-line-subtle">
           <table class="w-full text-left text-xs">
             <thead class="sticky top-0 bg-surface-subtle text-[11px] text-ink-muted">
@@ -1861,7 +1877,23 @@
                 {@const curVal = (plexmatchDraft[entry.rel_path] ?? '').trim()}
                 {@const curSrc = isIgnored ? 'ignored' : (curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped'))}
                 <tr class="hover:bg-surface-hover">
-                  <td class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}>{entry.rel_path}</td>
+                  <td class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}>
+                    <div>{entry.rel_path}</div>
+                    {#if (entry.plex_ignored_dir && !isIgnored) || entry.is_sample}
+                      <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
+                        {#if entry.plex_ignored_dir && !isIgnored}
+                          <span data-tooltip={m.plexmatch_plex_ignored_dir_tip({ dir: entry.plex_ignored_dir })}>
+                            <Chip variant="warn" shape="tag">
+                              {m.plexmatch_plex_ignored_dir_badge({ dir: entry.plex_ignored_dir })}
+                            </Chip>
+                          </span>
+                        {/if}
+                        {#if entry.is_sample}
+                          <Chip variant="neutral" shape="tag">{m.plexmatch_sample_badge()}</Chip>
+                        {/if}
+                      </div>
+                    {/if}
+                  </td>
                   <td class="px-2 py-1.5">
                     {#if curSrc === 'ignored'}
                       <Chip variant="neutral" shape="tag">{m.plexmatch_src_ignored()}</Chip>

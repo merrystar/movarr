@@ -862,6 +862,94 @@ class TestConfigAndIntegrations(unittest.TestCase):
             self.assertFalse(ok_bad)
             self.assertTrue(outside.exists())
 
+    def test_plex_scanner_filters_ignore_patterns_samples_zero_bytes_and_ignored_dirs(self) -> None:
+        from movarr.core.config import DEFAULT_IGNORE_NAMES, matches_ignore_pattern
+        from movarr.core.parser import count_video_files, is_sample_video, is_valid_video_file
+        from movarr.core.plexmatch import build_episode_mapping_entries, plex_ignored_dir_segment
+
+        # 1. Ignore patterns: exact (case-insensitive), glob, and /regex/
+        self.assertTrue(matches_ignore_pattern("thumbs.db", DEFAULT_IGNORE_NAMES))
+        self.assertTrue(matches_ignore_pattern("$RECYCLE.BIN", DEFAULT_IGNORE_NAMES))
+        self.assertTrue(matches_ignore_pattern("foo_UNPACK_bar", DEFAULT_IGNORE_NAMES))
+        self.assertTrue(matches_ignore_pattern("job_FAILED_123", DEFAULT_IGNORE_NAMES))
+        self.assertTrue(matches_ignore_pattern("temp_99.part", ["*.part"]))
+        self.assertTrue(matches_ignore_pattern("MyBackup2026", [r"/^mybackup\d+$/"]))
+        self.assertFalse(matches_ignore_pattern("Normal.Movie.2024.mkv", DEFAULT_IGNORE_NAMES))
+        # Invalid regex must not raise
+        self.assertFalse(matches_ignore_pattern("test.mkv", ["/[unclosed/"]))
+
+        # 2. Plex-ignored directory detection
+        self.assertEqual(plex_ignored_dir_segment("Extra/Umaru-chanS/SP01.mkv"), "Extra")
+        self.assertEqual(plex_ignored_dir_segment("Season 01/Extras/clip.mkv"), "Extras")
+        self.assertEqual(plex_ignored_dir_segment("Bonus/ova.mkv"), "Bonus")
+        self.assertEqual(plex_ignored_dir_segment("Featurettes/making.mkv"), "Featurettes")
+        self.assertEqual(plex_ignored_dir_segment("Specials/SP01.mkv"), "")
+        self.assertEqual(plex_ignored_dir_segment("SPs/01.mkv"), "")
+        self.assertEqual(plex_ignored_dir_segment("Extra.mkv"), "")
+
+        # 3. 0-byte files, broken symlinks, and sample filtering
+        with tempfile.TemporaryDirectory() as td:
+            show_dir = Path(td) / "Show"
+            show_dir.mkdir()
+            valid = show_dir / "Show - 01.mkv"
+            valid.write_bytes(b"real video bytes")
+            zero = show_dir / "Show - 02.mkv"
+            zero.write_bytes(b"")
+            broken = show_dir / "Show - 03.mkv"
+            broken.symlink_to(show_dir / "missing_target.mkv")
+            sample = show_dir / "Show.S01E01-sample.mkv"
+            sample.write_bytes(b"small sample")
+            extra_dir = show_dir / "Extra"
+            extra_dir.mkdir()
+            extra_sp = extra_dir / "Show - SP01.mkv"
+            extra_sp.write_bytes(b"special bytes")
+
+            self.assertTrue(is_valid_video_file(valid))
+            self.assertFalse(is_valid_video_file(zero))
+            self.assertFalse(is_valid_video_file(broken))
+            self.assertTrue(is_sample_video(sample))
+            self.assertFalse(is_sample_video(valid))
+            # count_video_files excludes zero-byte, broken symlink, and sample
+            self.assertEqual(count_video_files(show_dir), 2)
+
+            entries = build_episode_mapping_entries(
+                show_dir,
+                manual_overrides={"Extra/Show - SP01.mkv": "SP01"},
+            )
+            by_rel = {e["rel_path"]: e for e in entries}
+            self.assertIn("Show - 01.mkv", by_rel)
+            self.assertNotIn("Show - 02.mkv", by_rel)
+            self.assertNotIn("Show - 03.mkv", by_rel)
+            self.assertTrue(by_rel["Show.S01E01-sample.mkv"]["is_sample"])
+            self.assertEqual(by_rel["Show.S01E01-sample.mkv"]["auto_hint"], "")
+            self.assertEqual(by_rel["Extra/Show - SP01.mkv"]["plex_ignored_dir"], "Extra")
+            self.assertEqual(by_rel["Extra/Show - SP01.mkv"]["bridge_rel_path"], "_MovarrLinks/Show - SP01.mkv")
+
+            # 4. _MovarrLinks relative symlink bridge creation, .plexmatch rendering, and cleanup
+            from movarr.core.plexmatch import build_plexmatch_content, sync_plexmatch_bridges
+
+            (extra_dir / "Show - SP01.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+            stats = sync_plexmatch_bridges(show_dir, entries)
+            self.assertGreaterEqual(stats["created"], 2)
+            bridge_mkv = show_dir / "_MovarrLinks" / "Show - SP01.mkv"
+            bridge_srt = show_dir / "_MovarrLinks" / "Show - SP01.srt"
+            self.assertTrue(bridge_mkv.is_symlink())
+            self.assertTrue(bridge_srt.is_symlink())
+            self.assertEqual(os.readlink(bridge_mkv), "../Extra/Show - SP01.mkv")
+            self.assertTrue(bridge_mkv.is_file())
+            # _MovarrLinks must not be double-counted or re-listed in entries
+            self.assertEqual(count_video_files(show_dir), 2)
+            self.assertNotIn("_MovarrLinks/Show - SP01.mkv", {e["rel_path"] for e in build_episode_mapping_entries(show_dir)})
+
+            rendered = build_plexmatch_content(title="Show", tmdb_id=1234, episode_entries=entries)
+            self.assertIn("ep: SP01: _MovarrLinks/Show - SP01.mkv", rendered)
+
+            # Removing mapping cleans up symlinks and empty _MovarrLinks directory
+            unmapped_entries = [{**e, "effective_hint": ""} for e in entries]
+            clean_stats = sync_plexmatch_bridges(show_dir, unmapped_entries)
+            self.assertGreaterEqual(clean_stats["removed"], 2)
+            self.assertFalse((show_dir / "_MovarrLinks").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

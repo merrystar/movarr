@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import logging
 import math
 import os
+import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from .i18n import SUPPORTED_UI_LANGUAGES, normalize_ui_language
@@ -15,8 +18,44 @@ from typing import Any, Literal
 
 log = logging.getLogger("movarr")
 
-DEFAULT_IGNORE_NAMES_ORDER: tuple[str, ...] = ("Thumbs.db", ".DS_Store", "@eaDir", "#recycle")
+DEFAULT_IGNORE_NAMES_ORDER: tuple[str, ...] = (
+    "Thumbs.db",
+    ".DS_Store",
+    "@eaDir",
+    "#recycle",
+    "@Recycle",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "lost+found",
+    ".AppleDouble",
+    "@Recently-Snapshot",
+    "*_UNPACK_*",
+    "*_FAILED_*",
+)
 DEFAULT_IGNORE_NAMES = set(DEFAULT_IGNORE_NAMES_ORDER)
+
+
+def matches_ignore_pattern(name: str, patterns: Iterable[str]) -> bool:
+    """Match a filename/folder against ignore entries supporting exact names, glob wildcards, and /regex/."""
+    low = (name or "").lower()
+    if not low:
+        return False
+    for raw in patterns:
+        pat = str(raw or "").strip()
+        if not pat:
+            continue
+        if len(pat) >= 2 and pat.startswith("/") and pat.endswith("/"):
+            try:
+                if re.search(pat[1:-1], name, re.IGNORECASE):
+                    return True
+            except re.error:
+                continue
+        elif any(ch in pat for ch in ("*", "?", "[")):
+            if fnmatch.fnmatchcase(low, pat.lower()):
+                return True
+        elif low == pat.lower():
+            return True
+    return False
 
 
 def format_ignore_names(names: set[str]) -> str:
@@ -974,10 +1013,12 @@ class SettingsStore:
         if pub_url:
             cfg.web_ui_public_url = pub_url
         ign_raw = str(gen.get("ignore_names", "")).strip()
+        env_extra_ign = {x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()}
         if ign_raw:
             parsed_ign = {x.strip() for x in ign_raw.split(",") if x.strip()}
-            if parsed_ign:
-                cfg.ignore_names = parsed_ign
+            cfg.ignore_names = DEFAULT_IGNORE_NAMES | parsed_ign
+        else:
+            cfg.ignore_names = DEFAULT_IGNORE_NAMES | env_extra_ign
         tlang = str(gen.get("tmdb_language", "")).strip()
         if tlang:
             cfg.tmdb_language = tlang
@@ -1042,7 +1083,9 @@ class SettingsStore:
         if not str(payload["general"].get("move_backend", "")).strip():
             payload["general"]["move_backend"] = cfg.move_backend
         if not str(payload["general"].get("ignore_names", "")).strip():
-            payload["general"]["ignore_names"] = format_ignore_names(cfg.ignore_names)
+            env_ign_str = ", ".join(sorted(x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()))
+            if env_ign_str:
+                payload["general"]["ignore_names"] = env_ign_str
         if not str(payload["general"].get("tmdb_language", "")).strip():
             payload["general"]["tmdb_language"] = cfg.tmdb_language
         dc = payload.setdefault("interactive_bots", {}).setdefault("discord", {"enabled": True, "channel_id": ""})
@@ -1088,8 +1131,8 @@ class SettingsStore:
             if ev:
                 env_values[field_key] = ev
         if os.environ.get("IGNORE_NAMES", "").strip():
-            extra_ign = {x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip()}
-            env_values["general.ignore_names"] = format_ignore_names(DEFAULT_IGNORE_NAMES | extra_ign)
+            extra_ign = sorted(x.strip() for x in os.environ.get("IGNORE_NAMES", "").split(",") if x.strip())
+            env_values["general.ignore_names"] = ", ".join(extra_ign)
         payload["_runtime"] = {
             "torrent_dir": str(cfg.torrent_dir),
             "media_dir": str(cfg.media_dir),

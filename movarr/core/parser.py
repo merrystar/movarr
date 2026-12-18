@@ -227,18 +227,53 @@ def resolve_folder_to_country(
         return None
 
 
+SAMPLE_MAX_BYTES = 300 * 1024 * 1024  # 300 MiB (matches Plex scanner threshold)
+_SAMPLE_STEM_RE = re.compile(
+    r"(?:^sample$|[-._\s]sample(?:\b|[-._\s])|(?:^|[-._\s])sample[-._\s])",
+    re.IGNORECASE,
+)
+
+
+def is_valid_video_file(
+    path: Path,
+    video_exts: set[str] | frozenset[str] | None = None,
+) -> bool:
+    """Return True if path is a non-hidden, existing, non-empty video file (excludes broken symlinks & 0-byte files)."""
+    if path.name.startswith("."):
+        return False
+    exts = video_exts if video_exts is not None else set(DEFAULT_VIDEO_EXTENSIONS)
+    if path.suffix.lower() not in exts:
+        return False
+    try:
+        # is_file() returns False for broken symlinks; st_size > 0 filters empty placeholders
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def is_sample_video(path: Path) -> bool:
+    """Return True when a video file matches Plex-style sample naming and is smaller than 300 MiB."""
+    if not _SAMPLE_STEM_RE.search(path.stem):
+        return False
+    try:
+        return path.stat().st_size < SAMPLE_MAX_BYTES
+    except OSError:
+        return False
+
+
 def count_video_files(path: Path, video_exts: set[str] | None = None) -> int:
     exts = video_exts or set(DEFAULT_VIDEO_EXTENSIONS)
-    if path.is_file():
-        return 1 if path.suffix.lower() in exts else 0
+    if path.is_file() or path.is_symlink():
+        return 1 if (is_valid_video_file(path, exts) and not is_sample_video(path)) else 0
     if not path.is_dir():
         return 0
     count = 0
-    for _root, _dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "_MovarrLinks"]
+        rpath = Path(root)
         for fn in files:
-            if "sample" in fn.lower():
-                continue
-            if Path(fn).suffix.lower() in exts:
+            fp = rpath / fn
+            if is_valid_video_file(fp, exts) and not is_sample_video(fp):
                 count += 1
     return count
 

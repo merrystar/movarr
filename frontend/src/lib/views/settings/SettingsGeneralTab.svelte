@@ -142,7 +142,7 @@
         <input
           type="text"
           bind:value={settings.general.ignore_names}
-          placeholder="Thumbs.db, .DS_Store, @eaDir, #recycle"
+          placeholder="e.g. Sample, *_TEMP_*, /^backup_/"
           class="field-input"
         />
       </div>

@@ -9,8 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from .media_meta import read_meta
+from .parser import find_sidecar_subtitles, is_sample_video, is_valid_video_file
 
 log = logging.getLogger("movarr")
+
+BRIDGE_DIR_NAME = "_MovarrLinks"
 
 DEFAULT_VIDEO_EXTENSIONS = frozenset(
     {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv", ".ts", ".m2ts", ".webm", ".flv", ".mpg", ".mpeg"}
@@ -228,24 +231,54 @@ def _detect_contextual_episodes(rel_files: list[str], already_detected: dict[str
     return detected
 
 
+# Directories ignored by Plex's TV/Movie scanners during directory discovery (from Plex VideoFiles.py)
+_PLEX_IGNORED_DIR_RES: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(rx, re.IGNORECASE)
+    for rx in (
+        r"\bextras?\b",
+        r"!?samples?",
+        r"bonus",
+        r".*bonus disc.*",
+        r"^bdmv$",
+        r"^video_ts$",
+        r"^interview.?$",
+        r"^scene.?$",
+        r"^trailer.?$",
+        r"^deleted.?(scene.?)?$",
+        r"^behind.?the.?scenes$",
+        r"^featurette.?$",
+        r"^short.?$",
+        r"^other.?$",
+    )
+)
+
+
+def plex_ignored_dir_segment(rel_path: str) -> str:
+    """Return the first parent directory segment in rel_path ignored by Plex scanners, or '' if none."""
+    parts = [p for p in str(rel_path or "").replace("\\", "/").split("/") if p]
+    for seg in parts[:-1]:
+        for rx in _PLEX_IGNORED_DIR_RES:
+            if rx.search(seg):
+                return seg
+    return ""
+
+
 def scan_folder_video_files(
     target_dir: Path,
     *,
     video_exts: set[str] | frozenset[str] | None = None,
 ) -> list[str]:
-    """Return sorted relative POSIX paths of all video files inside target_dir."""
+    """Return sorted relative POSIX paths of valid, non-empty video files inside target_dir."""
     if not target_dir.is_dir():
         return []
     exts = {e.lower() for e in (video_exts or DEFAULT_VIDEO_EXTENSIONS)}
     found: list[str] = []
     for root, dirs, files in os.walk(target_dir):
-        dirs[:] = sorted((d for d in dirs if not d.startswith(".")), key=_natural_sort_key)
+        dirs[:] = sorted((d for d in dirs if not d.startswith(".") and d != BRIDGE_DIR_NAME), key=_natural_sort_key)
         rpath = Path(root)
         for fn in sorted(files, key=_natural_sort_key):
-            if fn.startswith("."):
-                continue
             fp = rpath / fn
-            if fp.suffix.lower() not in exts:
+            if not is_valid_video_file(fp, exts):
                 continue
             try:
                 rel = fp.relative_to(target_dir).as_posix()
@@ -285,13 +318,29 @@ def build_episode_mapping_entries(
     }
 
     rel_files = scan_folder_video_files(target_dir, video_exts=video_exts)
-    base_hints = {rel: detect_episode_hint(rel) for rel in rel_files}
-    ctx_hints = _detect_contextual_episodes(rel_files, base_hints)
+    sample_flags = {rel: is_sample_video(target_dir / rel) for rel in rel_files}
+    non_sample_files = [rel for rel in rel_files if not sample_flags[rel]]
+    base_hints = {rel: ("" if sample_flags[rel] else detect_episode_hint(rel)) for rel in rel_files}
+    ctx_hints = _detect_contextual_episodes(non_sample_files, base_hints)
+
+    # Compute deterministic _MovarrLinks/ relative paths for files inside Plex-ignored directories
+    ignored_dir_rels = [rel for rel in rel_files if plex_ignored_dir_segment(rel)]
+    basename_counts: dict[str, int] = {}
+    for rel in ignored_dir_rels:
+        bn = rel.rsplit("/", 1)[-1].lower()
+        basename_counts[bn] = basename_counts.get(bn, 0) + 1
 
     entries: list[dict[str, Any]] = []
     for rel in rel_files:
-        auto_hint = base_hints[rel] or ctx_hints.get(rel, "")
+        is_sample = sample_flags[rel]
+        auto_hint = "" if is_sample else (base_hints[rel] or ctx_hints.get(rel, ""))
         dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        ignored_dir = plex_ignored_dir_segment(rel)
+        bridge_rel = ""
+        if ignored_dir:
+            bn = rel.rsplit("/", 1)[-1]
+            link_name = bn if basename_counts.get(bn.lower(), 0) <= 1 else rel.replace("/", "__")
+            bridge_rel = f"{BRIDGE_DIR_NAME}/{link_name}"
         is_ignored = rel in norm_ignored
         if is_ignored:
             eff = ""
@@ -315,9 +364,95 @@ def build_episode_mapping_entries(
                 "effective_hint": eff,
                 "source": source,
                 "ignored": is_ignored,
+                "is_sample": is_sample,
+                "plex_ignored_dir": ignored_dir,
+                "bridge_rel_path": bridge_rel,
             }
         )
     return entries
+
+
+def sync_plexmatch_bridges(
+    target_dir: Path,
+    episode_entries: list[dict[str, Any]],
+    *,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """Create/update relative symlinks in <target_dir>/_MovarrLinks for mapped files inside Plex-ignored dirs and prune stale links."""
+    stats = {"created": 0, "removed": 0}
+    if not target_dir.is_dir():
+        return stats
+    bridge_dir = target_dir / BRIDGE_DIR_NAME
+    desired_links: dict[str, str] = {}
+
+    for entry in episode_entries or []:
+        if entry.get("ignored"):
+            continue
+        eff = str(entry.get("effective_hint") or "").strip()
+        rel = str(entry.get("rel_path") or "").strip()
+        bridge_rel = str(entry.get("bridge_rel_path") or "").strip()
+        if not (eff and rel and bridge_rel and entry.get("plex_ignored_dir")):
+            continue
+        src_abs = target_dir / rel
+        if not src_abs.is_file():
+            continue
+        link_name = bridge_rel.split("/", 1)[-1]
+        rel_target = os.path.relpath(src_abs, bridge_dir).replace("\\", "/")
+        desired_links[link_name] = rel_target
+
+        # Mirror matching sidecar subtitle files alongside the bridged video symlink
+        link_stem = Path(link_name).stem
+        orig_stem = src_abs.stem
+        for sub in find_sidecar_subtitles(src_abs):
+            suffix_part = sub.name[len(orig_stem):] if sub.name.startswith(orig_stem) else sub.suffix
+            sub_link_name = f"{link_stem}{suffix_part}"
+            desired_links[sub_link_name] = os.path.relpath(sub, bridge_dir).replace("\\", "/")
+
+    if desired_links and not bridge_dir.exists() and not dry_run:
+        bridge_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create or update required symlinks
+    for link_name, rel_target in desired_links.items():
+        link_path = bridge_dir / link_name
+        if link_path.is_symlink():
+            try:
+                if os.readlink(link_path) == rel_target:
+                    continue
+            except OSError:
+                pass
+            if not dry_run:
+                link_path.unlink(missing_ok=True)
+        elif link_path.exists():
+            # Never overwrite a real user file
+            continue
+        if not dry_run:
+            try:
+                link_path.symlink_to(rel_target)
+                stats["created"] += 1
+            except OSError as exc:
+                log.warning("Failed to create bridge symlink %s -> %s: %s", link_path, rel_target, exc)
+        else:
+            stats["created"] += 1
+
+    # Prune stale symlinks inside _MovarrLinks (never touch non-symlink user files)
+    if bridge_dir.is_dir():
+        for child in list(bridge_dir.iterdir()):
+            if child.is_symlink() and child.name not in desired_links:
+                if not dry_run:
+                    try:
+                        child.unlink(missing_ok=True)
+                        stats["removed"] += 1
+                    except OSError:
+                        pass
+                else:
+                    stats["removed"] += 1
+        if not dry_run:
+            try:
+                if not any(bridge_dir.iterdir()):
+                    bridge_dir.rmdir()
+            except OSError:
+                pass
+    return stats
 
 
 def extract_custom_plexmatch_lines(existing_content: str) -> list[str]:
@@ -369,7 +504,7 @@ def build_plexmatch_content(
         if entry.get("ignored"):
             continue
         eff = str(entry.get("effective_hint") or "").strip()
-        rel = str(entry.get("rel_path") or "").strip()
+        rel = str(entry.get("bridge_rel_path") or entry.get("rel_path") or "").strip()
         if eff and rel:
             mapped_ep_lines.append(f"ep: {eff}: {rel}")
 
