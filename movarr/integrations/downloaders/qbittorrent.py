@@ -21,9 +21,11 @@ def _map_qbit_state(raw_state: str, progress: float) -> str:
         return "paused"
     if st in ("pausedup", "stoppedup"):
         return "completed"
-    if st in ("uploading", "stalledup", "forcedup", "queuedup", "checkingup"):
+    if st in ("uploading", "stalledup", "forcedup", "queuedup"):
         return "seeding"
-    if st in ("checkingdl", "checkingresumedata"):
+    if st == "moving":
+        return "moving"
+    if st in ("checkingdl", "checkingup", "checkingresumedata"):
         return "checking"
     if st in ("queueddl", "allocating"):
         return "queued"
@@ -31,7 +33,8 @@ def _map_qbit_state(raw_state: str, progress: float) -> str:
         return "retrieving_metadata"
     if st in ("downloading", "stalleddl", "forceddl"):
         return "downloading"
-    return "completed" if progress >= 1.0 else "downloading"
+    # Treat unknown or future unrecognized states conservatively as active rather than completed
+    return "checking"
 
 
 class QBittorrentClient(BaseDownloadClient):

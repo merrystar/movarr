@@ -610,6 +610,15 @@ class MovarrEngine:
             )
 
         async with self._move_lock:
+            # Pause seeding torrent before non-symlink move so open file handles are released (avoids Windows lock errors)
+            if self.downloader and self.downloader.enabled and self.cfg.move_backend != "symlink":
+                try:
+                    paused_labels = await self.downloader.pause_by_name(name)
+                    if paused_labels:
+                        await asyncio.sleep(0.5)
+                except Exception as exc:
+                    log.debug("Pre-move downloader pause skipped for %s: %s", name, exc)
+
             try:
                 move_res = await move_item_detailed(
                     self.cfg,

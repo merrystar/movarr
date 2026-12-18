@@ -123,14 +123,24 @@ class TestDownloadersAndJobs(unittest.TestCase):
             ],
         )
 
-        # Case 2: qBittorrent state mapping covers downloading, paused, checking, seeding, error
+        # Case 2: qBittorrent state mapping covers downloading, paused, checking, moving, seeding, error
         self.assertEqual(_map_qbit_state("downloading", 0.4), "downloading")
         self.assertEqual(_map_qbit_state("metaDL", 0.0), "retrieving_metadata")
         self.assertEqual(_map_qbit_state("pausedDL", 0.5), "paused")
         self.assertEqual(_map_qbit_state("stoppedUP", 1.0), "completed")
         self.assertEqual(_map_qbit_state("uploading", 1.0), "seeding")
         self.assertEqual(_map_qbit_state("checkingDL", 0.9), "checking")
+        self.assertEqual(_map_qbit_state("checkingUP", 1.0), "checking")
+        self.assertEqual(_map_qbit_state("moving", 1.0), "moving")
         self.assertEqual(_map_qbit_state("missingFiles", 0.0), "error")
+        self.assertEqual(_map_qbit_state("unknown", 1.0), "checking")
+        self.assertEqual(_map_qbit_state("futureMovingState", 1.0), "checking")
+        moving_item = DownloadItem(id="m1", name="Loki.S02", backend="qbittorrent", status="moving", progress=1.0)
+        self.assertTrue(moving_item.is_in_progress)
+        self.assertFalse(moving_item.is_finished)
+        checking_up_item = DownloadItem(id="c1", name="Loki.S02", backend="qbittorrent", status="checking", progress=1.0)
+        self.assertTrue(checking_up_item.is_in_progress)
+        self.assertFalse(checking_up_item.is_finished)
 
         # Case 3: DownloadClientRouter hybrid completion states (active / completed / unknown)
         with tempfile.TemporaryDirectory() as td:
@@ -194,17 +204,36 @@ class TestDownloadersAndJobs(unittest.TestCase):
             async def _stub_qb_list():
                 return [
                     DownloadItem(id="abc", backend="qbittorrent", name="Qbit.Anime.S01", status="completed", progress=1.0),
+                    DownloadItem(id="err1", backend="qbittorrent", name="Errored.Show.S01", status="error", progress=1.0),
                 ]
+
+            paused_ids: list[str] = []
+
+            async def _stub_tr_pause(item_id: str) -> bool:
+                paused_ids.append(f"tr:{item_id}")
+                return True
+
+            async def _stub_qb_pause(item_id: str) -> bool:
+                paused_ids.append(f"qb:{item_id}")
+                return True
 
             router.transmission.list_items = _stub_tr_list  # type: ignore[method-assign]
             router.qbittorrent.list_items = _stub_qb_list  # type: ignore[method-assign]
+            router.transmission.pause = _stub_tr_pause  # type: ignore[method-assign]
+            router.qbittorrent.pause = _stub_qb_pause  # type: ignore[method-assign]
 
             states, failed = asyncio.run(router.fetch_states_safe())
             self.assertFalse(failed)
             self.assertEqual(states.get("Active.Movie.mkv"), "active")
             self.assertEqual(states.get("Done.Movie.mkv"), "completed")
             self.assertEqual(states.get("Qbit.Anime.S01"), "completed")
+            self.assertEqual(states.get("Errored.Show.S01"), "active")
             self.assertEqual(asyncio.run(router.download_state_for_name("ManualCopy.mkv")), "unknown")
+
+            # pause_by_name pauses seeding torrents to release file handles, and skips already-completed items
+            self.assertEqual(asyncio.run(router.pause_by_name("Done.Movie.mkv")), ["Transmission"])
+            self.assertEqual(asyncio.run(router.pause_by_name("Qbit.Anime.S01")), [])
+            self.assertEqual(paused_ids, ["tr:2"])
 
             # Case 4: Unreachable client flags any_failed=True so scan_once protects unknown items
             async def _stub_tr_fail():

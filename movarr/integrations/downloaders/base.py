@@ -34,7 +34,7 @@ class DownloadItem:
     id: str
     name: str
     backend: str  # "transmission" | "qbittorrent"
-    status: str   # "downloading" | "retrieving_metadata" | "paused" | "queued" | "checking" | "seeding" | "completed" | "error"
+    status: str   # "downloading" | "retrieving_metadata" | "paused" | "queued" | "checking" | "moving" | "seeding" | "completed" | "error"
     progress: float = 0.0        # 0.0 .. 1.0
     size_bytes: int = 0
     download_speed: int = 0      # bytes/sec
@@ -48,7 +48,7 @@ class DownloadItem:
 
     @property
     def is_in_progress(self) -> bool:
-        return self.progress < 1.0 or self.status in ("downloading", "retrieving_metadata", "queued", "checking")
+        return self.progress < 1.0 or self.status in ("downloading", "retrieving_metadata", "queued", "checking", "moving")
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -115,6 +115,12 @@ class BaseDownloadClient(ABC):
     async def is_completed_download(self, name: str) -> bool:
         item = await self.find_by_name(name)
         return bool(item and item.is_finished)
+
+    async def pause_by_name(self, name: str) -> bool:
+        item = await self.find_by_name(name)
+        if not item or item.status in ("paused", "completed"):
+            return False
+        return await self.pause(item.id)
 
     async def remove_from_list(self, name: str) -> bool:
         item = await self.find_by_name(name)

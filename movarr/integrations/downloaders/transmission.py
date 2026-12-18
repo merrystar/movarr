@@ -24,7 +24,8 @@ def _map_transmission_status(code: int, percent_done: float, metadata_pct: float
         return "retrieving_metadata" if metadata_pct < 1.0 else "downloading"
     if code in (5, 6):
         return "seeding"
-    return "completed" if percent_done >= 1.0 else "downloading"
+    # Treat unrecognized status codes conservatively as active rather than completed
+    return "checking"
 
 
 class TransmissionClient(BaseDownloadClient):

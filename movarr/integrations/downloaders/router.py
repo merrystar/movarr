@@ -103,7 +103,7 @@ class DownloadClientRouter:
                     continue
                 if inbox_root and not path_matches_inbox(it.save_path, inbox_root):
                     continue
-                if it.is_in_progress:
+                if it.is_in_progress or not it.is_finished:
                     states[it.name] = "active"
                 elif it.name not in states:
                     states[it.name] = "completed"
@@ -159,6 +159,17 @@ class DownloadClientRouter:
     async def remove(self, backend: str, item_id: str, *, delete_files: bool = False) -> bool:
         client = self.get_client(backend)
         return await client.remove(item_id, delete_files=delete_files) if client else False
+
+    async def pause_by_name(self, name: str) -> list[str]:
+        """Pause a seeding/active item by name in any enabled download client to release file handles before moving."""
+        paused_in: list[str] = []
+        for client in self.active_clients():
+            try:
+                if await client.pause_by_name(name):
+                    paused_in.append(client.label)
+            except Exception:
+                continue
+        return paused_in
 
     async def remove_from_list(self, name: str) -> list[str]:
         """Remove a completed item by name from any enabled download client. Returns list of backend labels removed from."""
