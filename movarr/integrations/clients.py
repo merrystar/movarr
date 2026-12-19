@@ -563,6 +563,87 @@ class ArrClient:
             log.warning("Sonarr path update error for id=%s: %s", series_id, exc)
             return False
 
+    async def ensure_radarr_movie(
+        self,
+        tmdb_id: int,
+        service_path: str,
+        *,
+        existing: dict[str, Any] | None = None,
+        rescan_if_unchanged: bool = False,
+    ) -> tuple[Literal["added", "updated", "exists", "error"], str, dict[str, Any] | None]:
+        """Ensure a movie exists in Radarr at service_path (add, update path if moved, or rescan)."""
+        target_path = service_path.rstrip("/")
+
+        async def _sync_existing(entry: dict[str, Any]) -> tuple[Literal["updated", "exists", "error"], str, dict[str, Any] | None]:
+            cur_path = str(entry.get("path") or "").rstrip("/")
+            if cur_path != target_path:
+                ok = await self.update_radarr_movie_path(entry, target_path)
+                if ok:
+                    updated = dict(entry)
+                    updated["path"] = target_path
+                    return "updated", cur_path, updated
+                return "error", f"Failed to update Radarr path to {target_path}", entry
+            if rescan_if_unchanged and entry.get("id"):
+                await self._trigger_command("radarr", {"name": "RescanMovie", "movieId": int(entry["id"])})
+            return "exists", "", entry
+
+        if existing is not None:
+            return await _sync_existing(existing)
+
+        status, err = await self.add_radarr_movie(tmdb_id, target_path)
+        if status == "added":
+            return "added", "", {"tmdbId": tmdb_id, "path": target_path}
+        if status == "exists":
+            found = (await self.list_radarr_movies()).get(tmdb_id)
+            if found is not None:
+                return await _sync_existing(found)
+            return "exists", "", None
+        return "error", err, None
+
+    async def ensure_sonarr_series(
+        self,
+        tmdb_id: int | None,
+        tvdb_id: int | None,
+        service_path: str,
+        *,
+        existing: dict[str, Any] | None = None,
+        rescan_if_unchanged: bool = False,
+    ) -> tuple[Literal["added", "updated", "exists", "error"], str, dict[str, Any] | None]:
+        """Ensure a series exists in Sonarr at service_path (add, update path if moved, or rescan)."""
+        target_path = service_path.rstrip("/")
+
+        async def _sync_existing(entry: dict[str, Any]) -> tuple[Literal["updated", "exists", "error"], str, dict[str, Any] | None]:
+            cur_path = str(entry.get("path") or "").rstrip("/")
+            if cur_path != target_path:
+                ok = await self.update_sonarr_series_path(entry, target_path)
+                if ok:
+                    updated = dict(entry)
+                    updated["path"] = target_path
+                    return "updated", cur_path, updated
+                return "error", f"Failed to update Sonarr path to {target_path}", entry
+            if rescan_if_unchanged and entry.get("id"):
+                await self._trigger_command("sonarr", {"name": "RescanSeries", "seriesId": int(entry["id"])})
+            return "exists", "", entry
+
+        if existing is not None:
+            return await _sync_existing(existing)
+
+        status, err = await self.add_sonarr_series(tmdb_id, tvdb_id, target_path)
+        if status == "added":
+            return "added", "", {"tvdbId": tvdb_id, "path": target_path}
+        if status == "exists":
+            all_series = await self.list_sonarr_series()
+            found = all_series.get(int(tvdb_id)) if tvdb_id else None
+            if found is None and tmdb_id:
+                for s in all_series.values():
+                    if s.get("tmdbId") == tmdb_id:
+                        found = s
+                        break
+            if found is not None:
+                return await _sync_existing(found)
+            return "exists", "", None
+        return "error", err, None
+
     async def register_if_applicable(
         self,
         cat: CategoryRule,
@@ -572,7 +653,7 @@ class ArrClient:
         tmdb_id: int | None,
         tvdb_id: int | None = None,
     ) -> str:
-        """Register moved item in Radarr or Sonarr when category rules match. Returns a short status note."""
+        """Register or update moved item in Radarr or Sonarr when category rules match. Returns a short status note."""
         if not self.should_register(cat, locale):
             return ""
         if not tmdb_id and not tvdb_id:
@@ -581,13 +662,21 @@ class ArrClient:
         rel_full = f"{rel_dir.strip('/')}/{item_name}"
         if cat.arr_type == "radarr" and tmdb_id:
             svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.radarr_media_root, rel_full)
-            status, _ = await self.add_radarr_movie(tmdb_id, svc_path)
-            return " (added to Radarr)" if status == "added" else ""
+            status, _, _ = await self.ensure_radarr_movie(tmdb_id, svc_path, rescan_if_unchanged=True)
+            if status == "added":
+                return " (added to Radarr)"
+            if status == "updated":
+                return " (updated in Radarr)"
+            return ""
 
         if cat.arr_type == "sonarr":
             svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.sonarr_media_root, rel_full)
-            status, _ = await self.add_sonarr_series(tmdb_id, tvdb_id, svc_path)
-            return " (added to Sonarr)" if status == "added" else ""
+            status, _, _ = await self.ensure_sonarr_series(tmdb_id, tvdb_id, svc_path, rescan_if_unchanged=True)
+            if status == "added":
+                return " (added to Sonarr)"
+            if status == "updated":
+                return " (updated in Sonarr)"
+            return ""
 
         return ""
 

@@ -190,59 +190,47 @@ class SyncArrJob(BaseJob):
                 if arr_type == "radarr":
                     existing_entry = existing_radarr.get(tmdb_id)
                     expected_svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.radarr_media_root, rel_full).rstrip("/")
-                    if existing_entry is not None:
-                        cur_path = str(existing_entry.get("path") or "").rstrip("/")
-                        if cur_path != expected_svc_path:
-                            if dry_run:
+                    if dry_run:
+                        if existing_entry is not None:
+                            cur_path = str(existing_entry.get("path") or "").rstrip("/")
+                            if cur_path != expected_svc_path:
                                 ctx.log("INFO", f"[PLAN] Would update Radarr path: {title} ({cur_path} -> {expected_svc_path})")
                                 updated_count += 1
                                 ctx.inc_metric("planned")
                                 updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Radarr · {title} (tmdb:{tmdb_id})"})
                             else:
-                                try:
-                                    ok = await arr.update_radarr_movie_path(existing_entry, expected_svc_path)
-                                    if ok:
-                                        existing_entry["path"] = expected_svc_path
-                                        updated_count += 1
-                                        ctx.inc_metric("updated")
-                                        ctx.log("INFO", f"[UPDATED] Radarr path: {title} -> {expected_svc_path}")
-                                        updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Radarr · {title} (tmdb:{tmdb_id})"})
-                                    else:
-                                        error_count += 1
-                                        ctx.inc_metric("errors")
-                                        error_items.append({"path": expected_svc_path, "case": "Radarr Update Error", "reason": f"{title} (tmdb:{tmdb_id})"})
-                                except Exception as exc:
-                                    error_count += 1
-                                    ctx.inc_metric("errors")
-                                    ctx.log("ERROR", f"[FAIL] Radarr path update {title}: {exc}")
-                                    error_items.append({"path": expected_svc_path, "case": "Radarr Update Error", "reason": f"{title} (tmdb:{tmdb_id}) — {exc}"})
+                                already_ok_count += 1
+                                ctx.inc_metric("already_ok")
                         else:
-                            already_ok_count += 1
-                            ctx.inc_metric("already_ok")
-                        ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
-                        continue
-                    if dry_run:
-                        ctx.log("INFO", f"[PLAN] Would register in Radarr: {title} (tmdb:{tmdb_id}) -> {expected_svc_path}")
-                        registered_count += 1
-                        ctx.inc_metric("planned")
-                        registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
+                            ctx.log("INFO", f"[PLAN] Would register in Radarr: {title} (tmdb:{tmdb_id}) -> {expected_svc_path}")
+                            registered_count += 1
+                            ctx.inc_metric("planned")
+                            registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
                     else:
                         try:
-                            add_status, add_err = await arr.add_radarr_movie(tmdb_id, expected_svc_path)
-                            if add_status == "added":
-                                existing_radarr[tmdb_id] = {"tmdbId": tmdb_id, "path": expected_svc_path}
+                            status, detail, synced_entry = await arr.ensure_radarr_movie(
+                                tmdb_id, expected_svc_path, existing=existing_entry, rescan_if_unchanged=False
+                            )
+                            if synced_entry is not None:
+                                existing_radarr[tmdb_id] = synced_entry
+                            if status == "added":
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Radarr: {title} (tmdb:{tmdb_id})")
                                 registered_items.append({"src": expected_svc_path, "dst": "Radarr", "reason": f"{title} (tmdb:{tmdb_id})"})
-                            elif add_status == "exists":
+                            elif status == "updated":
+                                updated_count += 1
+                                ctx.inc_metric("updated")
+                                ctx.log("INFO", f"[UPDATED] Radarr path: {title} -> {expected_svc_path}")
+                                updated_items.append({"src": detail or name, "dst": expected_svc_path, "reason": f"Radarr · {title} (tmdb:{tmdb_id})"})
+                            elif status == "exists":
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
                             else:
                                 error_count += 1
                                 ctx.inc_metric("errors")
-                                ctx.log("ERROR", f"[FAIL] Radarr {title} (tmdb:{tmdb_id}): {add_err}")
-                                error_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {add_err}"})
+                                ctx.log("ERROR", f"[FAIL] Radarr {title} (tmdb:{tmdb_id}): {detail}")
+                                error_items.append({"path": expected_svc_path, "case": "Radarr Error", "reason": f"{title} (tmdb:{tmdb_id}) — {detail}"})
                         except Exception as exc:
                             error_count += 1
                             ctx.inc_metric("errors")
@@ -259,52 +247,46 @@ class SyncArrJob(BaseJob):
                             continue
                         existing_entry = existing_sonarr.get(tvdb_id)
                         expected_svc_path = map_to_service_path(self.cfg.media_dir, self.cfg.sonarr_media_root, rel_full).rstrip("/")
-                        if existing_entry is not None:
-                            cur_path = str(existing_entry.get("path") or "").rstrip("/")
-                            if cur_path != expected_svc_path:
-                                if dry_run:
+                        if dry_run:
+                            if existing_entry is not None:
+                                cur_path = str(existing_entry.get("path") or "").rstrip("/")
+                                if cur_path != expected_svc_path:
                                     ctx.log("INFO", f"[PLAN] Would update Sonarr path: {title} ({cur_path} -> {expected_svc_path})")
                                     updated_count += 1
                                     ctx.inc_metric("planned")
                                     updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Sonarr · {title} (tvdb:{tvdb_id})"})
                                 else:
-                                    ok = await arr.update_sonarr_series_path(existing_entry, expected_svc_path)
-                                    if ok:
-                                        existing_entry["path"] = expected_svc_path
-                                        updated_count += 1
-                                        ctx.inc_metric("updated")
-                                        ctx.log("INFO", f"[UPDATED] Sonarr path: {title} -> {expected_svc_path}")
-                                        updated_items.append({"src": cur_path or name, "dst": expected_svc_path, "reason": f"Sonarr · {title} (tvdb:{tvdb_id})"})
-                                    else:
-                                        error_count += 1
-                                        ctx.inc_metric("errors")
-                                        error_items.append({"path": expected_svc_path, "case": "Sonarr Update Error", "reason": f"{title} (tvdb:{tvdb_id})"})
+                                    already_ok_count += 1
+                                    ctx.inc_metric("already_ok")
                             else:
-                                already_ok_count += 1
-                                ctx.inc_metric("already_ok")
-                            ctx.set_progress(idx, total, stage="Syncing Arr", detail=name)
-                            continue
-                        if dry_run:
-                            ctx.log("INFO", f"[PLAN] Would register in Sonarr: {title} (tvdb:{tvdb_id}) -> {expected_svc_path}")
-                            registered_count += 1
-                            ctx.inc_metric("planned")
-                            registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
+                                ctx.log("INFO", f"[PLAN] Would register in Sonarr: {title} (tvdb:{tvdb_id}) -> {expected_svc_path}")
+                                registered_count += 1
+                                ctx.inc_metric("planned")
+                                registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
                         else:
-                            add_status, add_err = await arr.add_sonarr_series(tmdb_id, tvdb_id, expected_svc_path)
-                            if add_status == "added":
-                                existing_sonarr[tvdb_id] = {"tvdbId": tvdb_id, "path": expected_svc_path}
+                            status, detail, synced_entry = await arr.ensure_sonarr_series(
+                                tmdb_id, tvdb_id, expected_svc_path, existing=existing_entry, rescan_if_unchanged=False
+                            )
+                            if synced_entry is not None:
+                                existing_sonarr[tvdb_id] = synced_entry
+                            if status == "added":
                                 registered_count += 1
                                 ctx.inc_metric("registered")
                                 ctx.log("INFO", f"[REGISTERED] Sonarr: {title} (tvdb:{tvdb_id})")
                                 registered_items.append({"src": expected_svc_path, "dst": "Sonarr", "reason": f"{title} (tvdb:{tvdb_id})"})
-                            elif add_status == "exists":
+                            elif status == "updated":
+                                updated_count += 1
+                                ctx.inc_metric("updated")
+                                ctx.log("INFO", f"[UPDATED] Sonarr path: {title} -> {expected_svc_path}")
+                                updated_items.append({"src": detail or name, "dst": expected_svc_path, "reason": f"Sonarr · {title} (tvdb:{tvdb_id})"})
+                            elif status == "exists":
                                 already_ok_count += 1
                                 ctx.inc_metric("already_ok")
                             else:
                                 error_count += 1
                                 ctx.inc_metric("errors")
-                                ctx.log("ERROR", f"[FAIL] Sonarr {title} (tvdb:{tvdb_id}): {add_err}")
-                                error_items.append({"path": expected_svc_path, "case": "Sonarr Error", "reason": f"{title} (tvdb:{tvdb_id}) — {add_err}"})
+                                ctx.log("ERROR", f"[FAIL] Sonarr {title} (tvdb:{tvdb_id}): {detail}")
+                                error_items.append({"path": expected_svc_path, "case": "Sonarr Error", "reason": f"{title} (tvdb:{tvdb_id}) — {detail}"})
                     except Exception as exc:
                         error_count += 1
                         ctx.inc_metric("errors")

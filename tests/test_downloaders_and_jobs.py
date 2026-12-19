@@ -455,9 +455,12 @@ class TestDownloadersAndJobs(unittest.TestCase):
             registered_calls: list[int] = []
             updated_calls: list[tuple[int, str]] = []
 
-            class _FakeArr:
+            from movarr.integrations.clients import ArrClient
+
+            class _FakeArr(ArrClient):
                 def __init__(self, c, s):
-                    pass
+                    self.cfg = c
+                    self.session = s
                 async def list_radarr_movies(self):
                     return {
                         100: {"id": 1, "tmdbId": 100, "path": "/media/Movies/United States/Existing (2020)"},
