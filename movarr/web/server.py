@@ -1656,7 +1656,7 @@ def create_fastapi_app(
     async def post_bulk_item_action(body: BulkItemActionRequest) -> dict[str, Any]:
         act = body.action.strip().lower()
         cat_id = body.category_id.strip()
-        if act not in ("move", "move_suggested", "reclassify", "undo", "ignore", "delete_records"):
+        if act not in ("move", "move_suggested", "reclassify", "undo", "ignore", "restore_original_name", "delete_records"):
             raise HTTPException(status_code=400, detail=f"Unknown bulk action: {act}")
         if act == "move" and not cat_id:
             raise HTTPException(status_code=400, detail="category_id is required for bulk move")
@@ -1705,7 +1705,10 @@ def create_fastapi_app(
             # Case 5: Undo moved items back to Inbox as pending
             elif act == "undo":
                 ok, detail = await item_action_handler(iid, "undo", "")
-            # Case 6: Ignore all selected items
+            # Case 6: Rename moved folders back to their recorded original release names
+            elif act == "restore_original_name":
+                ok, detail = await item_action_handler(iid, "restore_original_name", "")
+            # Case 7: Ignore all selected items
             else:
                 ok, detail = await item_action_handler(iid, "ignore", "")
 

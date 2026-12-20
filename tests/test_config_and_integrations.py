@@ -787,6 +787,13 @@ class TestConfigAndIntegrations(unittest.TestCase):
             ok2, _ = asyncio.run(eng.restore_original_name(updated_rec))
             self.assertFalse(ok2)
 
+    def test_bulk_action_schema_accepts_restore_original_name(self) -> None:
+        from typing import get_args
+
+        from movarr.web.schemas import BulkItemActionType
+
+        self.assertIn("restore_original_name", get_args(BulkItemActionType))
+
     def test_remove_item_from_disk_full_cleanup_and_guards(self) -> None:
         from movarr.core.media_meta import record_folder_source
         from movarr.web.server import remove_item_from_disk

@@ -6,6 +6,8 @@
   import DropdownMenu from '../components/DropdownMenu.svelte';
   import Modal from '../components/Modal.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
+  import { listRows, treeRows } from '../fileTree';
+  import { matchesSearchQuery, parseSearchQuery } from '../searchQuery';
   import * as m from '../../paraglide/messages';
   import type { CategoryRule, SelectOption, TrackedItem } from '../types';
 
@@ -154,6 +156,7 @@
   let bulkBusy = $state(false);
   let confirmBulkDelete = $state(false);
   let confirmBulkUndo = $state(false);
+  let confirmBulkRestoreName = $state(false);
   let confirmBulkReclassify = $state(false);
   let confirmSingleDelete = $state<TrackedItem | null>(null);
   let confirmDeleteFromDisk = $state<TrackedItem | null>(null);
@@ -267,6 +270,8 @@
   let plexmatchBatchFolder = $state('__all__');
   let plexmatchBatchStart = $state('');
   let plexmatchShowPreview = $state(true);
+  let plexmatchTreeView = $state(false);
+  let plexmatchCollapsedDirs = $state<Record<string, boolean>>({});
   let plexignoreShowPreview = $state(false);
   let confirmDiscardPlexmatch = $state(false);
 
@@ -374,6 +379,11 @@
       .map(([slot]) => slot);
   });
 
+  const plexmatchRows = $derived.by(() => {
+    const entries = plexmatchData?.entries ?? [];
+    return plexmatchTreeView ? treeRows(entries, plexmatchCollapsedDirs) : listRows(entries);
+  });
+
   const plexmatchDirGroups = $derived.by(() => {
     const groups = new Set<string>();
     for (const e of plexmatchData?.entries ?? []) {
@@ -391,6 +401,7 @@
     plexmatchShowPreview = false;
     plexignoreShowPreview = false;
     plexmatchBatchFolder = '__all__';
+    plexmatchCollapsedDirs = {};
     plexmatchBatchStart = '';
     try {
       const res = await fetch(`/api/items/${encodeURIComponent(it.id)}/plexmatch`);
@@ -610,7 +621,7 @@
   ]);
 
   const filteredItems = $derived.by(() => {
-    const q = search.trim().toLowerCase();
+    const q = parseSearchQuery(search);
     return items.filter((it) => {
       if (mode === 'queue') {
         if (it.status !== 'pending') return false;
@@ -626,11 +637,7 @@
           return false;
         }
       }
-      if (q) {
-        const hay = `${it.name} ${it.category} ${it.matched_title} ${it.tmdb_id ?? ''} ${it.imdb_id ?? ''} ${it.reason}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      return matchesSearchQuery(it, q);
     });
   });
 
@@ -737,6 +744,10 @@
     selectedItems.filter((it) => it.can_classify && it.status === 'moved')
   );
 
+  const restorableSelected = $derived(
+    selectedItems.filter((it) => Boolean(it.can_restore_original_name))
+  );
+
   // Prune hidden selections whenever the filtered list changes
   $effect(() => {
     const visibleSet = new Set(sortedItems.map((it) => it.id));
@@ -799,12 +810,13 @@
     lastClickedIdx = null;
   }
 
-  async function runBulkAction(action: 'move' | 'move_suggested' | 'reclassify' | 'undo' | 'ignore' | 'delete_records') {
+  async function runBulkAction(action: 'move' | 'move_suggested' | 'reclassify' | 'undo' | 'ignore' | 'restore_original_name' | 'delete_records') {
     let targetItems: TrackedItem[] = [];
     if (action === 'move' || action === 'reclassify') targetItems = classifiableSelected;
     else if (action === 'move_suggested') targetItems = suggestedSelected;
     else if (action === 'undo') targetItems = undoableSelected;
     else if (action === 'ignore') targetItems = ignorableSelected;
+    else if (action === 'restore_original_name') targetItems = restorableSelected;
     else targetItems = selectedItems;
 
     if (targetItems.length === 0) return;
@@ -814,6 +826,7 @@
     confirmBulkDelete = false;
     confirmBulkUndo = false;
     confirmBulkReclassify = false;
+    confirmBulkRestoreName = false;
     try {
       const res = await fetch('/api/items/bulk-action', {
         method: 'POST',
@@ -847,7 +860,9 @@
               ? m.queue_verb_reclassified()
               : action === 'undo'
                 ? m.queue_verb_undone()
-                : m.queue_verb_moved();
+                : action === 'restore_original_name'
+                  ? m.queue_verb_name_restored()
+                  : m.queue_verb_moved();
       if (failed > 0) {
         ontoast(m.queue_toast_bulk_partial({ verb, count: succeeded, failed }));
       } else {
@@ -1108,6 +1123,18 @@
             class="h-[34px] rounded-lg bg-surface-muted px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover-strong disabled:opacity-50"
           >
             {m.action_undo()}
+          </button>
+        {/if}
+
+        {#if restorableSelected.length > 0}
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={() => { confirmBulkRestoreName = true; }}
+            data-tooltip={m.queue_tip_bulk_restore_name()}
+            class="h-[34px] rounded-lg bg-surface-muted px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover-strong disabled:opacity-50"
+          >
+            {m.action_restore_original_name()}
           </button>
         {/if}
 
@@ -1761,6 +1788,27 @@
 </Modal>
 
 <Modal
+  open={confirmBulkRestoreName}
+  title={m.bulk_restore_name_title({ count: restorableSelected.length })}
+  onclose={() => { if (!bulkBusy) confirmBulkRestoreName = false; }}
+>
+  <p>{m.bulk_restore_name_desc()}</p>
+  {#if restorableSelected.length < selectedCount}
+    <p class="mt-2 text-xs text-ink-muted">
+      {m.bulk_restore_name_skipped({ count: selectedCount - restorableSelected.length })}
+    </p>
+  {/if}
+  {#snippet actions()}
+    <Button variant="secondary" disabled={bulkBusy} onclick={() => { confirmBulkRestoreName = false; }}>
+      {m.btn_cancel()}
+    </Button>
+    <Button variant="primary" disabled={bulkBusy} onclick={() => runBulkAction('restore_original_name')}>
+      {bulkBusy ? m.bulk_processing() : m.action_restore_original_name()}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
   open={plexmatchModalItem !== null}
   title={m.plexmatch_modal_title()}
   maxWidth="max-w-3xl"
@@ -1870,20 +1918,54 @@
           <table class="w-full text-left text-xs">
             <thead class="sticky top-0 bg-surface-subtle text-[11px] text-ink-muted">
               <tr>
-                <th class="px-2.5 py-1.5 font-semibold">{m.plexmatch_col_file()}</th>
+                <th class="px-2.5 py-1.5 font-semibold">
+                  <div class="flex items-center gap-2">
+                    <span>{m.plexmatch_col_file()}</span>
+                    <button
+                      type="button"
+                      aria-pressed={plexmatchTreeView}
+                      onclick={() => { plexmatchTreeView = !plexmatchTreeView; }}
+                      class="rounded border border-line px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink"
+                    >
+                      {plexmatchTreeView ? m.plexmatch_view_list() : m.plexmatch_view_tree()}
+                    </button>
+                  </div>
+                </th>
                 <th class="w-20 px-2 py-1.5 font-semibold">{m.plexmatch_col_source()}</th>
                 <th class="w-32 px-2.5 py-1.5 font-semibold">{m.plexmatch_col_code()}</th>
                 <th class="w-16 px-2 py-1.5 text-center font-semibold" title={m.plexmatch_col_ignore_tip()}>{m.plexmatch_col_ignore()}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-line-subtle">
-              {#each plexmatchData.entries as entry (entry.rel_path)}
+              {#each plexmatchRows as row (row.key)}
+                {#if row.kind === 'dir'}
+                <tr class="bg-surface-subtle/60">
+                  <td colspan="4" class="px-2.5 py-1" style:padding-left={`${0.625 + row.depth}rem`}>
+                    <button
+                      type="button"
+                      aria-expanded={!plexmatchCollapsedDirs[row.path]}
+                      onclick={() => {
+                        plexmatchCollapsedDirs = { ...plexmatchCollapsedDirs, [row.path]: !plexmatchCollapsedDirs[row.path] };
+                      }}
+                      class="flex w-full items-start gap-1.5 text-left font-mono text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                    >
+                      <span class="shrink-0">{plexmatchCollapsedDirs[row.path] ? '▸' : '▾'}</span>
+                      <span class="break-all">{row.name}/</span>
+                      <span class="shrink-0 font-normal text-ink-muted">({row.count})</span>
+                    </button>
+                  </td>
+                </tr>
+                {:else}
+                {@const entry = row.entry}
                 {@const isIgnored = Boolean(plexmatchIgnored[entry.rel_path])}
                 {@const curVal = (plexmatchDraft[entry.rel_path] ?? '').trim()}
                 {@const curSrc = isIgnored ? 'ignored' : (curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped'))}
                 <tr class="hover:bg-surface-hover">
-                  <td class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}>
-                    <div>{entry.rel_path}</div>
+                  <td
+                    class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}
+                    style:padding-left={`${0.625 + row.depth}rem`}
+                  >
+                    <div>{row.name}</div>
                     {#if (entry.plex_ignored_dir && !isIgnored) || entry.bridged || entry.is_sample}
                       <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
                         {#if entry.bridged && !isIgnored}
@@ -1950,6 +2032,7 @@
                     />
                   </td>
                 </tr>
+                {/if}
               {/each}
             </tbody>
           </table>
