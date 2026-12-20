@@ -31,6 +31,23 @@
 
 > **New to Movarr?** Read the **[Quickstart & Setup Guide](docs/QUICKSTART.md)** for Docker Compose setup, IMDb (OMDb) registration, Dedicated Decision AI & free-tier providers, Plex tips, and SSH/Discord troubleshooting.
 
+### Where Movarr Fits
+
+Movarr sits between your download client and your media library. It does not search for or grab releases — it takes whatever lands in your Inbox, works out what it is, and files it where the rest of your stack expects it.
+
+```mermaid
+flowchart LR
+    You(["You<br/>magnet · .torrent"]) --> DL["Download Client<br/>Transmission · qBittorrent"]
+    DL --> Inbox[("Inbox Folder")]
+    Inbox --> Movarr["<b>Movarr</b><br/>Classify · Move · Tag"]
+    Movarr --> Media[("Media Folder")]
+    Media --> Plex["Plex<br/>Watch"]
+    Movarr -. "partial scan" .-> Plex
+    Movarr -. "register" .-> Arr["Radarr · Sonarr<br/>Library Tracking"]
+    Arr -.-> Bazarr["Bazarr<br/>Subtitles"]
+    style Movarr fill:#0284c7,stroke:#0369a1,color:#ffffff
+```
+
 ## Screenshots
 
 ### Queue & Live Downloads

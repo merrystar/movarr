@@ -36,12 +36,12 @@ services:
 
 Start with `docker compose up -d`.
 
-> **Full Media Stack Example:** Need a ready-to-use Compose file combining **Movarr + Transmission (or qBittorrent) + Radarr + Sonarr + Bazarr** with unified storage mounts and `PUID`/`PGID`/`UMASK`? Copy [`examples/.env.full-stack.example`](../examples/.env.full-stack.example) to `.env` alongside [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml) — you normally do not need to edit the Compose file directly.
+> **Full Media Stack Example:** Need a ready-to-use Compose file combining **Movarr + Transmission (or qBittorrent) + Radarr + Sonarr + Bazarr + Plex** with unified storage mounts and `PUID`/`PGID`/`UMASK`? Copy [`examples/.env.full-stack.example`](../examples/.env.full-stack.example) to `.env` alongside [`examples/docker-compose.full-stack.yml`](../examples/docker-compose.full-stack.yml) — you normally do not need to edit the Compose file directly.
 >
 > <details>
-> <summary><strong>Post-launch setup steps for the Full Media Stack (4 steps)</strong></summary>
+> <summary><strong>Post-launch setup steps for the Full Media Stack (5 steps)</strong></summary>
 >
-> Service URLs and path mappings (`TRANSMISSION_URL`, `RADARR_URL`, `SONARR_URL`, `*_ROOT`) are already pre-filled via `From env` — you only need to add credentials/API keys:
+> Service URLs and path mappings (`TRANSMISSION_URL`, `RADARR_URL`, `SONARR_URL`, `PLEX_URL`, `*_ROOT`) are already pre-filled via `From env` — you only need to add credentials/API keys:
 >
 > 1. **Movarr (`:8787`)**: Complete the Setup Wizard, then enter your **TMDB** key under **Settings → Classifiers**.
 > 2. **Transmission (`:9091`) or qBittorrent (`:8080`)**:
@@ -49,6 +49,7 @@ Start with `docker compose up -d`.
 >    - **qBittorrent (optional)**: Uncomment the `qbittorrent` service and `QBITTORRENT_*` lines in `docker-compose.full-stack.yml` (comment out `transmission`), check the one-time temporary password via `docker logs qbittorrent` (required by qBittorrent 4.6+), sign in to change it (or generate an API Key), and enter it in Movarr under **Settings → Integrations → qBittorrent**.
 > 3. **Radarr (`:7878`) & Sonarr (`:8989`)**: Copy each API Key from **Settings → General**, and paste them into Movarr under **Settings → Integrations → Radarr / Sonarr** along with your category rules.
 > 4. **Bazarr (`:6767`)**: Connect Bazarr to `http://radarr:7878` and `http://sonarr:8989` with their API Keys, then configure your subtitle providers and language profiles.
+> 5. **Plex (`:32400`)**: Put a token from [plex.tv/claim](https://www.plex.tv/claim) into `PLEX_CLAIM` in `.env` right before the first launch (it expires after 4 minutes). Open `http://<server-ip>:32400/web`, add your libraries from `/data/media/...`, then connect Plex in Movarr under **Settings → Integrations → Plex**.
 >
 > </details>
 

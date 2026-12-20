@@ -1,12 +1,12 @@
 # Full self-hosted media stack example:
-#   Movarr + Transmission (or qBittorrent) + Radarr + Sonarr + Bazarr
+#   Movarr + Transmission (or qBittorrent) + Radarr + Sonarr + Bazarr + Plex
 #
 # You normally do NOT need to edit this file directly:
 #   cp .env.full-stack.example .env   # Adjust STORAGE_ROOT, TZ, PUID, PGID, etc.
 #   docker compose -f docker-compose.full-stack.yml up -d
 #
 # Key principles:
-#   1. Movarr, Radarr, Sonarr, and Bazarr mount the SAME parent directory
+#   1. Movarr, Radarr, Sonarr, Bazarr, and Plex mount the SAME parent directory
 #      (`${STORAGE_ROOT:-/mnt/storage}:/data`) so moves between `/data/inbox`
 #      and `/data/media` are instant atomic renames and media paths stay 1:1.
 #   2. Transmission (`/downloads/complete`) and qBittorrent (`/downloads`) mount
@@ -14,6 +14,8 @@
 #      via `TRANSMISSION_INBOX_ROOT` / `QBITTORRENT_INBOX_ROOT`.
 #   3. All services share the same PUID / PGID / UMASK to avoid permission issues.
 #   4. Connect Bazarr directly to http://radarr:7878 and http://sonarr:8989 for subtitles.
+#   5. Plex needs a one-time `PLEX_CLAIM` token on first launch (https://www.plex.tv/claim, valid for 4 minutes).
+#      Add `/data/media/...` folders as Plex libraries so paths stay 1:1 with Movarr.
 
 services:
   movarr:
@@ -39,6 +41,8 @@ services:
       - RADARR_MEDIA_ROOT=/data/media
       - SONARR_URL=http://sonarr:8989
       - SONARR_MEDIA_ROOT=/data/media
+      - PLEX_URL=http://plex:32400
+      - PLEX_MEDIA_ROOT=/data/media
     volumes:
       - ./config/movarr:/config
       - ${STORAGE_ROOT:-/mnt/storage}:/data
@@ -122,4 +126,21 @@ services:
       - TZ=${TZ:-Asia/Seoul}
     volumes:
       - ./config/bazarr:/config
+      - ${STORAGE_ROOT:-/mnt/storage}:/data
+
+  plex:
+    image: lscr.io/linuxserver/plex:latest
+    container_name: plex
+    restart: unless-stopped
+    ports:
+      - "32400:32400"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-Asia/Seoul}
+      - VERSION=docker
+      - PLEX_CLAIM=${PLEX_CLAIM:-}
+    volumes:
+      - ./config/plex:/config
       - ${STORAGE_ROOT:-/mnt/storage}:/data

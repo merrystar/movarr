@@ -31,6 +31,23 @@
 
 > **Movarr가 처음이신가요?** Docker Compose 설치, IMDb(OMDb) 등록, 전용 Decision AI 및 무료 티어 제공자 안내, Plex 팁, SSH/Discord 문제 해결이 담긴 [**빠른 시작 및 설정 가이드**](docs/QUICKSTART.ko.md)를 읽어 보세요.
 
+### 홈 서버에서 Movarr의 위치
+
+Movarr는 다운로드 클라이언트와 미디어 라이브러리 사이에 놓입니다. 릴리스를 검색하거나 받아 오지는 않으며, Inbox에 들어온 파일이 무엇인지 알아내 나머지 미디어 스택이 기대하는 위치로 정리합니다.
+
+```mermaid
+flowchart LR
+    You(["사용자<br/>마그넷 · .torrent"]) --> DL["다운로드 클라이언트<br/>Transmission · qBittorrent"]
+    DL --> Inbox[("Inbox 폴더")]
+    Inbox --> Movarr["<b>Movarr</b><br/>분류 · 이동 · 태그"]
+    Movarr --> Media[("미디어 폴더")]
+    Media --> Plex["Plex<br/>감상"]
+    Movarr -. "부분 스캔" .-> Plex
+    Movarr -. "등록" .-> Arr["Radarr · Sonarr<br/>라이브러리 관리"]
+    Arr -.-> Bazarr["Bazarr<br/>자막"]
+    style Movarr fill:#0284c7,stroke:#0369a1,color:#ffffff
+```
+
 ## 스크린샷
 
 ### 대기열 및 실시간 다운로드
