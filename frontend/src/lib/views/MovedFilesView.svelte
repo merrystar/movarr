@@ -1804,7 +1804,11 @@
         <div class="flex flex-wrap items-end gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
           <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
             <span>{m.plexmatch_batch_folder()}</span>
-            <select bind:value={plexmatchBatchFolder} class="field-select h-7 py-0 text-xs">
+            <select
+              bind:value={plexmatchBatchFolder}
+              title={plexmatchBatchFolder === '__all__' ? undefined : plexmatchBatchFolder}
+              class="field-select h-7 w-44 truncate py-0 text-xs"
+            >
               <option value="__all__">All ({plexmatchData.entries.length})</option>
               {#each plexmatchDirGroups as grp (grp)}
                 <option value={grp}>{grp || m.plexmatch_root_folder()}</option>

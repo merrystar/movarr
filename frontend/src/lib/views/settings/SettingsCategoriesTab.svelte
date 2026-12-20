@@ -44,6 +44,12 @@
     { value: 'tv', label: 'TV Show' },
   ];
 
+  function mediaTypeBadgeLabel(mediaType: string): string {
+    if (mediaType === 'movie') return m.cat_rule_badge_movie();
+    if (mediaType === 'tv') return m.cat_rule_badge_tv();
+    return m.cat_rule_badge_any();
+  }
+
   const adultFilterOptions: SelectOption[] = [
     { value: 'exclude', label: 'Exclude Adult' },
     { value: 'any', label: 'Allow Any' },
@@ -358,7 +364,7 @@
               <Chip variant="code" shape="tag" class="max-w-full break-all">{formatCategoryFullPath(cat.folder, mediaRoot)}</Chip>
             {/if}
             {#if cat.tmdb_rule.enabled}
-              <Chip variant="accent" shape="pill">TMDB: {cat.tmdb_rule.media_type}</Chip>
+              <Chip variant="accent" shape="pill">{m.cat_rule_badge({ type: mediaTypeBadgeLabel(cat.tmdb_rule.media_type) })}</Chip>
             {/if}
             {#if cat.arr_type !== 'none'}
               <Chip variant="success" shape="pill">{cat.arr_type}</Chip>

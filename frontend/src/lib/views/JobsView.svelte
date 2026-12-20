@@ -46,6 +46,8 @@
     if (initialJobFocus) {
       const { jobId, options } = initialJobFocus;
       openDetailsByJob = { ...openDetailsByJob, [jobId]: true };
+      // A quick job may already be finished here, so do not rely on the running-state auto-open
+      openLogsByJob = { ...openLogsByJob, [jobId]: true };
       if (options && Object.keys(options).length > 0) {
         jobOptionValues = {
           ...jobOptionValues,
@@ -123,7 +125,11 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        ontoast(data.detail || m.jobs_toast_start_failed({ name: formatJobName(job) }));
+        ontoast(
+          res.status === 409
+            ? m.jobs_toast_already_running({ name: formatJobName(job) })
+            : data.detail || m.jobs_toast_start_failed({ name: formatJobName(job) })
+        );
         return;
       }
       openDetailsByJob = { ...openDetailsByJob, [job.id]: true };

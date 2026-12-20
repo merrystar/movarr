@@ -439,7 +439,11 @@
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        showToast(m.toast_rec_dry_run_failed({ name: jobLabel, detail: String(data.detail || res.status) }));
+        showToast(
+          res.status === 409
+            ? m.jobs_toast_already_running({ name: jobLabel })
+            : m.toast_rec_dry_run_failed({ name: jobLabel, detail: String(data.detail || res.status) })
+        );
         return;
       }
       recommendations = recommendations.filter((r) => r.id !== rec.id);
