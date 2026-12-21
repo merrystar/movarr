@@ -2,7 +2,7 @@
 
 from .aniparse import AniparseTitleParser
 from .anitopy import AnitopyTitleParser
-from .base import BaseTitleParser
+from .base import BaseTitleParser, TitleParseResult
 from .builtin import BuiltinTitleParser
 from .custom import CustomModuleTitleParser
 from .guessit import GuessitTitleParser
@@ -31,6 +31,7 @@ __all__ = [
     "OPTIONAL_PARSER_PACKAGES",
     "PtnTitleParser",
     "PttTitleParser",
+    "TitleParseResult",
     "can_self_install_packages",
     "get_recorded_title_parsers",
     "install_title_parser_package",

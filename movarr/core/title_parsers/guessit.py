@@ -16,7 +16,8 @@ class GuessitTitleParser(BaseTitleParser):
     id = "guessit"
     label = "GuessIt"
 
-    def __init__(self, guessit_fn: Any | None = None) -> None:
+    def __init__(self, guessit_fn: Any | None = None, *, adult_keywords: list[str] | None = None) -> None:
+        super().__init__(adult_keywords=adult_keywords)
         if guessit_fn is not None:
             self._guessit = guessit_fn
         else:

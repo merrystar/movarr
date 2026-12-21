@@ -52,7 +52,8 @@ class CustomModuleTitleParser(BaseTitleParser):
     id = "custom"
     label = "Custom Python Module"
 
-    def __init__(self, module_path: str) -> None:
+    def __init__(self, module_path: str, *, adult_keywords: list[str] | None = None) -> None:
+        super().__init__(adult_keywords=adult_keywords)
         self.module_path = module_path.strip()
         self._mod = _load_custom_module(self.module_path) if self.module_path else None
 
@@ -105,12 +106,15 @@ class CustomModuleTitleParser(BaseTitleParser):
 
     def is_adult_suspect(self, name: str, keywords: list[str] | None = None) -> bool:
         fn = getattr(self._mod, "is_adult_suspect", None) if self._mod else None
+        # Public custom-module hook still receives keywords. Prefer an explicit override, else the
+        # list injected at construction (None means built-in defaults, matching the old keywords=None path).
+        hook_keywords = self.adult_keywords if keywords is None else keywords
         if callable(fn):
             try:
-                return bool(fn(name, keywords))
+                return bool(fn(name, hook_keywords))
             except TypeError:
                 return bool(fn(name))
-        return builtin_parser.is_adult_suspect(name, keywords)
+        return super().is_adult_suspect(name, keywords)
 
 
 def validate_custom_title_parser(file_path: str) -> dict[str, Any]:

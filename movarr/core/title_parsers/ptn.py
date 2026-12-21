@@ -16,7 +16,8 @@ class PtnTitleParser(BaseTitleParser):
     id = "ptn"
     label = "PTN"
 
-    def __init__(self, parse_fn: Any | None = None) -> None:
+    def __init__(self, parse_fn: Any | None = None, *, adult_keywords: list[str] | None = None) -> None:
+        super().__init__(adult_keywords=adult_keywords)
         if parse_fn is not None:
             self._parse = parse_fn
         else:

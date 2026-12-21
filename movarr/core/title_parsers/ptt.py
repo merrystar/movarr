@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .. import title_parser as builtin_parser
 from .base import BaseTitleParser, _as_int_year, _as_str_list, _merge_unique_titles
 
 log = logging.getLogger("movarr.title_parser")
@@ -17,7 +16,8 @@ class PttTitleParser(BaseTitleParser):
     id = "ptt"
     label = "PTT / Parsett"
 
-    def __init__(self, parse_title_fn: Any | None = None) -> None:
+    def __init__(self, parse_title_fn: Any | None = None, *, adult_keywords: list[str] | None = None) -> None:
+        super().__init__(adult_keywords=adult_keywords)
         if parse_title_fn is not None:
             self._parse_title = parse_title_fn
         else:
@@ -58,4 +58,6 @@ class PttTitleParser(BaseTitleParser):
 
     def is_adult_suspect(self, name: str, keywords: list[str] | None = None) -> bool:
         info = self._run(name)
-        return bool(info.get("adult")) or builtin_parser.is_adult_suspect(name, keywords)
+        if bool(info.get("adult")):
+            return True
+        return super().is_adult_suspect(name, keywords)

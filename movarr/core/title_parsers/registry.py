@@ -25,8 +25,25 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("movarr.title_parser")
 
-_BUILTIN_SINGLETON = BuiltinTitleParser()
-_ADAPTER_SINGLETONS: dict[str, BaseTitleParser] = {}
+# Cache key is the injected adult keyword tuple, or None for built-in default patterns.
+_KeywordsKey = tuple[str, ...] | None
+_BUILTIN_SINGLETONS: dict[_KeywordsKey, BuiltinTitleParser] = {}
+_ADAPTER_SINGLETONS: dict[tuple[str, _KeywordsKey], BaseTitleParser] = {}
+
+
+def _adult_keywords_key(adult_keywords: list[str] | None) -> _KeywordsKey:
+    if adult_keywords is None:
+        return None
+    return tuple(str(x) for x in adult_keywords)
+
+
+def _builtin_parser(adult_keywords: list[str] | None) -> BuiltinTitleParser:
+    key = _adult_keywords_key(adult_keywords)
+    cached = _BUILTIN_SINGLETONS.get(key)
+    if cached is None:
+        cached = BuiltinTitleParser(adult_keywords=adult_keywords)
+        _BUILTIN_SINGLETONS[key] = cached
+    return cached
 
 # Strict whitelist of optional parser IDs -> (python_import_name, pip_package_name)
 OPTIONAL_PARSER_PACKAGES: dict[str, tuple[str, str]] = {
@@ -148,7 +165,8 @@ async def install_title_parser_package(parser_id: str) -> tuple[bool, str, int]:
         return False, f"pip install {pip_pkg} failed: {tail}", 400
 
     importlib.invalidate_caches()
-    _ADAPTER_SINGLETONS.pop(pid, None)
+    for cache_key in [key for key in _ADAPTER_SINGLETONS if key[0] == pid]:
+        _ADAPTER_SINGLETONS.pop(cache_key, None)
     if not is_package_available(mod_name):
         return False, f"Installed {pip_pkg}, but module '{mod_name}' was not found. Restart may be required.", 500
     log.info("Successfully installed optional title parser package '%s'.", pip_pkg)
@@ -211,36 +229,47 @@ async def sync_installed_title_parsers(state: "StateStore") -> None:
         state.set_meta(_INSTALLED_PARSERS_META_KEY, json.dumps(still_installed))
 
 
-def resolve_title_parser(mode: str = "builtin", custom_path: str = "") -> BaseTitleParser:
-    """Resolve the active title parser backend, falling back safely to Built-in if unavailable."""
+def resolve_title_parser(
+    mode: str = "builtin",
+    custom_path: str = "",
+    *,
+    adult_keywords: list[str] | None = None,
+) -> BaseTitleParser:
+    """Resolve the active title parser backend, falling back safely to Built-in if unavailable.
+
+    `adult_keywords` is injected at construction so parsers stay independent of Movarr settings.
+    Omit it (None) to use built-in adult patterns only.
+    """
     selected = str(mode or "builtin").strip().lower()
+    keywords_key = _adult_keywords_key(adult_keywords)
     # Case 1: Custom Python file plugin (reloads automatically when file mtime changes)
     if selected == "custom":
         if custom_path.strip():
-            return CustomModuleTitleParser(custom_path)
-        return _BUILTIN_SINGLETON
+            return CustomModuleTitleParser(custom_path, adult_keywords=adult_keywords)
+        return _builtin_parser(adult_keywords)
 
     # Case 2: Optional external adapter (cached singleton if package is installed)
     if selected in ("guessit", "aniparse", "anitopy", "ptt", "ptn"):
-        if selected in _ADAPTER_SINGLETONS:
-            return _ADAPTER_SINGLETONS[selected]
+        cache_key = (selected, keywords_key)
+        if cache_key in _ADAPTER_SINGLETONS:
+            return _ADAPTER_SINGLETONS[cache_key]
         try:
             adapter: BaseTitleParser
             if selected == "guessit":
-                adapter = GuessitTitleParser()
+                adapter = GuessitTitleParser(adult_keywords=adult_keywords)
             elif selected == "aniparse":
-                adapter = AniparseTitleParser()
+                adapter = AniparseTitleParser(adult_keywords=adult_keywords)
             elif selected == "anitopy":
-                adapter = AnitopyTitleParser()
+                adapter = AnitopyTitleParser(adult_keywords=adult_keywords)
             elif selected == "ptt":
-                adapter = PttTitleParser()
+                adapter = PttTitleParser(adult_keywords=adult_keywords)
             else:
-                adapter = PtnTitleParser()
-            _ADAPTER_SINGLETONS[selected] = adapter
+                adapter = PtnTitleParser(adult_keywords=adult_keywords)
+            _ADAPTER_SINGLETONS[cache_key] = adapter
             return adapter
         except ImportError:
             log.warning("Optional title parser %r is not installed; falling back to built-in parser.", selected)
-            return _BUILTIN_SINGLETON
+            return _builtin_parser(adult_keywords)
 
     # Case 3: Built-in default parser
-    return _BUILTIN_SINGLETON
+    return _builtin_parser(adult_keywords)

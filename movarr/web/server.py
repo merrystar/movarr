@@ -859,10 +859,15 @@ def create_fastapi_app(
                 })
                 continue
             try:
-                parser = resolve_title_parser(pid, custom_path=custom_path)
-                queries = parser.parse_titles(raw_name)
-                year = parser.parse_year(raw_name)
-                is_tv = bool(parser.has_tv_pattern(raw_name))
+                parser = resolve_title_parser(
+                    pid,
+                    custom_path=custom_path,
+                    adult_keywords=settings.adult_keywords,
+                )
+                parsed = parser.parse(raw_name)
+                queries = parsed.titles
+                year = parsed.year
+                is_tv = bool(parsed.is_tv)
                 results.append({
                     "id": pid,
                     "label": opt["label"],

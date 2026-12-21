@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from .. import title_parser as builtin_parser
+from ..title_parser import TitleParseResult
 
 
 def _as_str_list(val: Any) -> list[str]:
@@ -55,6 +56,12 @@ class BaseTitleParser(ABC):
     id: str = "builtin"
     label: str = "Built-in (Default)"
 
+    def __init__(self, *, adult_keywords: list[str] | None = None) -> None:
+        # None keeps built-in default patterns (same as is_adult_suspect(..., keywords=None)).
+        # A list, including empty, replaces those defaults. Compile once at construction.
+        self.adult_keywords = None if adult_keywords is None else [str(x) for x in adult_keywords]
+        self._adult_patterns = builtin_parser.adult_patterns_for(self.adult_keywords)
+
     @abstractmethod
     def parse_titles(
         self,
@@ -77,5 +84,26 @@ class BaseTitleParser(ABC):
     def has_tv_pattern(self, name: str, inner_name: str | None = None) -> bool:
         ...
 
+    def parse(
+        self,
+        name: str,
+        video_exts: set[str] | frozenset[str] | None = None,
+        inner_name: str | None = None,
+    ) -> TitleParseResult:
+        """Return titles, year, TV flag, and adult suspect in one result.
+
+        Optional parsers keep their existing per-field methods; season/episode stay empty unless a
+        subclass fills them. Folder/sibling context is a Built-in concern used by .plexmatch.
+        """
+        return TitleParseResult(
+            titles=self.parse_titles(name, video_exts, inner_name=inner_name),
+            year=self.parse_year(name, video_exts, inner_name=inner_name),
+            is_tv=self.has_tv_pattern(name, inner_name=inner_name),
+            adult_suspect=self.is_adult_suspect(name),
+        )
+
     def is_adult_suspect(self, name: str, keywords: list[str] | None = None) -> bool:
-        return builtin_parser.is_adult_suspect(name, keywords)
+        """Match injected adult patterns. An explicit keywords list still overrides for callers/tests."""
+        if keywords is not None:
+            return builtin_parser.is_adult_suspect(name, keywords)
+        return builtin_parser.name_matches_adult_patterns(name, self._adult_patterns)

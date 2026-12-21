@@ -1,4 +1,8 @@
-"""Generalized .plexmatch episode hint detection, safe merge, and rendering helpers."""
+"""Generalized .plexmatch episode mapping, safe merge, and rendering helpers.
+
+Season/episode detection lives in the Built-in title parser. This module consumes
+TitleParseResult.episode_hint and keeps Plex-specific rendering, ignore, and bridge logic.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Any
 
 from .media_meta import read_meta
 from .parser import find_sidecar_subtitles, is_sample_video, is_valid_video_file
+from .title_parser import parse_folder
 
 log = logging.getLogger("movarr")
 
@@ -37,54 +42,16 @@ def _natural_sort_key(text: str) -> list[tuple[int, int | str]]:
     """Natural sort key so SP1 < SP2 < SP10 instead of SP1 < SP10 < SP2."""
     return [(0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in _RE_NATURAL_SPLIT.split(text)]
 
-# Explicit SxxEyy (optionally multi-episode S01E01-E02)
+# Explicit SxxEyy (optionally multi-episode S01E01-E02); used only to normalize stored hints
 _RE_SXXEXX = re.compile(
     r"(?<![A-Za-z0-9])S(?P<s>\d{1,2})[\s._-]*E(?P<e1>\d{1,3})(?:[\s._-]*-?[\s._-]*E?(?P<e2>\d{1,3}))?(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
-# Alternate 1x02 notation
-_RE_NXNN = re.compile(r"(?<![A-Za-z0-9])(?P<s>\d{1,2})x(?P<e>\d{1,3})(?![A-Za-z0-9])", re.IGNORECASE)
-# Season hint in parent directory names
-_RE_DIR_SEASON = re.compile(
-    r"(?:^|[\s._\-\[\(])(?:Season[\s._-]*|S)(?P<s>\d{1,2})(?:$|[\s._\-\]\)])"
-    r"|(?P<ord>\d)(?:st|nd|rd|th)\s*Season"
-    r"|第(?P<cjk>[0-9一二三四五六七八九十]+)[季期]",
-    re.IGNORECASE,
-)
-# Ambiguous / special / extra keywords that must NEVER be guessed as regular SxxEyy
-_RE_SPECIAL_OR_EXTRA = re.compile(
-    r"(?:^|[\s._\-\[\(\/])("
-    r"SP\d*|OVA\d*|OAD\d*|OAV\d*|Specials?|Extras?|Bonus|Menus?|NCOP\d*|NCED\d*|"
-    r"OP\d*|ED\d*|PV\d*|CM\d*|Trailers?|Teasers?|Featurettes?|Shorts?|Mini|Preview"
-    r")(?:$|[\s._\-\]\)\/])",
-    re.IGNORECASE,
-)
-# Standalone single-letter "S" directory (e.g. "S/Umaru-chan S - 01.mkv")
-_RE_SINGLE_S_DIR = re.compile(r"(?:^|/)S(?:/|$)")
-# Anime / standalone episode numbers when no explicit SxxEyy exists
-_RE_STANDALONE_EP = re.compile(
-    r"(?:[\s._\-]+(?:EP?|#)\s*(?P<ep1>\d{1,3})(?![0-9pPiI])"
-    r"|(?:\s+-\s+|\[)(?P<ep2>\d{2,3})(?:v\d)?(?:\s*[\]\(\s._\-]|$)"
-    r"|第\s*(?P<ep3>\d{1,3})\s*[話话集]"
-    r"|제\s*(?P<ep4>\d{1,3})\s*화)",
-    re.IGNORECASE,
-)
-# Space-separated 2-3 digit episode number before bracketed metadata or end of stem
-# e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Kemono Friends 01"
-_RE_SPACE_NUM_EP = re.compile(
-    r"\s+(?P<ep>\d{2,3})(?:v\d)?(?=\s*[\[\(]|$)",
-    re.IGNORECASE,
-)
-# Tokenized space-delimited number candidate for folder-context episode detection
-_RE_CONTEXT_NUM = re.compile(r"(?<=\s)(\d{1,3})(?:v\d)?(?=\s|$)", re.IGNORECASE)
 # Valid Plex episode hint code (e.g. S01E02, S01E01-E02, SP01, S00E01)
 _RE_VALID_HINT = re.compile(
     r"^(?:S\d{1,2}E\d{1,3}(?:-E?\d{1,3})?|SP\d{1,3})$",
     re.IGNORECASE,
 )
-
-_CJK_NUM_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-_EXCLUDED_EP_NUMS = {480, 576, 720, 1080, 2160, 264, 265}
 
 
 def normalize_episode_hint(raw: str) -> str:
@@ -107,128 +74,6 @@ def normalize_episode_hint(raw: str) -> str:
     if e2:
         return f"S{s_num:02d}E{e1:02d}-E{int(e2):02d}"
     return f"S{s_num:02d}E{e1:02d}"
-
-
-def _extract_dir_season(rel_posix: str) -> int | None:
-    """Extract an unambiguous season number from parent directory segments."""
-    parts = rel_posix.split("/")[:-1]
-    for seg in reversed(parts):
-        m = _RE_DIR_SEASON.search(seg)
-        if not m:
-            continue
-        if m.group("s"):
-            return int(m.group("s"))
-        if m.group("ord"):
-            return int(m.group("ord"))
-        cjk = m.group("cjk")
-        if cjk:
-            if cjk.isdigit():
-                return int(cjk)
-            if cjk in _CJK_NUM_MAP:
-                return _CJK_NUM_MAP[cjk]
-    return None
-
-
-def detect_episode_hint(rel_posix: str) -> str:
-    """Detect an unambiguous Plex episode hint (e.g. 'S01E02') from a relative video path.
-
-    Returns '' for specials, OVAs, extras, or ambiguous filenames (never guesses special numbering).
-    """
-    norm = rel_posix.replace("\\", "/").strip("/")
-    if not norm:
-        return ""
-
-    # Never auto-guess specials, OVAs, OADs, extras, or single-letter 'S/' short folders
-    if _RE_SINGLE_S_DIR.search(norm) or _RE_SPECIAL_OR_EXTRA.search(norm):
-        return ""
-
-    fname = norm.rsplit("/", 1)[-1]
-    stem = Path(fname).stem
-
-    # Case 1: Explicit SxxEyy in filename
-    m = _RE_SXXEXX.search(stem)
-    if m:
-        s_num = int(m.group("s"))
-        e1 = int(m.group("e1"))
-        e2 = m.group("e2")
-        if s_num == 0:
-            # S00Exx is Specials -> leave for explicit mapping unless already unambiguous S00E01
-            return f"S00E{e1:02d}"
-        if e2:
-            return f"S{s_num:02d}E{e1:02d}-E{int(e2):02d}"
-        return f"S{s_num:02d}E{e1:02d}"
-
-    # Case 2: Alternate 1x02 in filename
-    m_x = _RE_NXNN.search(stem)
-    if m_x:
-        s_num = int(m_x.group("s"))
-        e_num = int(m_x.group("e"))
-        if s_num > 0:
-            return f"S{s_num:02d}E{e_num:02d}"
-
-    # Case 3: Standalone episode number (e.g. '- 12', '[12]', 'EP05') combined with parent season or Season 1
-    m_ep = _RE_STANDALONE_EP.search(stem)
-    if m_ep:
-        raw_ep = m_ep.group("ep1") or m_ep.group("ep2") or m_ep.group("ep3") or m_ep.group("ep4")
-        if raw_ep:
-            ep_num = int(raw_ep)
-            if ep_num > 0 and ep_num not in _EXCLUDED_EP_NUMS and not (1900 <= ep_num <= 2099):
-                season_num = _extract_dir_season(norm) or 1
-                return f"S{season_num:02d}E{ep_num:02d}"
-
-    # Case 4: Space-separated 2-3 digit episode before bracketed tags or end of stem
-    # e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Show 01"
-    space_matches = list(_RE_SPACE_NUM_EP.finditer(stem))
-    for m_sp in reversed(space_matches):
-        ep_num = int(m_sp.group("ep"))
-        if ep_num > 0 and ep_num not in _EXCLUDED_EP_NUMS and not (1900 <= ep_num <= 2099):
-            season_num = _extract_dir_season(norm) or 1
-            return f"S{season_num:02d}E{ep_num:02d}"
-
-    return ""
-
-
-def _detect_contextual_episodes(rel_files: list[str], already_detected: dict[str, str]) -> dict[str, str]:
-    """Detect space-delimited episode numbers with trailing subtitles using sibling filenames in the same folder.
-
-    Example: "Show 01 Savanna.mkv" and "Show 02 Jungle.mkv" share the prefix "show" with varying numbers,
-    so they are confidently detected as S01E01 and S01E02 without false-positiving fixed title numbers.
-    """
-    by_dir: dict[str, list[str]] = {}
-    for rel in rel_files:
-        if already_detected.get(rel):
-            continue
-        if _RE_SINGLE_S_DIR.search(rel) or _RE_SPECIAL_OR_EXTRA.search(rel):
-            continue
-        dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
-        by_dir.setdefault(dir_group, []).append(rel)
-
-    detected: dict[str, str] = {}
-    for _dir_group, group_files in by_dir.items():
-        if len(group_files) < 2:
-            continue
-        # Map normalized prefix -> list of (rel_path, ep_num)
-        prefix_groups: dict[str, list[tuple[str, int]]] = {}
-        for rel in group_files:
-            stem = Path(rel.rsplit("/", 1)[-1]).stem
-            for m in _RE_CONTEXT_NUM.finditer(stem):
-                ep_num = int(m.group(1))
-                if ep_num <= 0 or ep_num in _EXCLUDED_EP_NUMS or (1900 <= ep_num <= 2099):
-                    continue
-                prefix = stem[: m.start()].strip().lower()
-                if len(prefix) < 2:
-                    continue
-                prefix_groups.setdefault(prefix, []).append((rel, ep_num))
-                break  # First valid space-delimited number after prefix
-
-        for _prefix, items in prefix_groups.items():
-            distinct_nums = {num for _, num in items}
-            if len(items) >= 2 and len(distinct_nums) >= 2:
-                for rel, ep_num in items:
-                    if rel not in detected:
-                        season_num = _extract_dir_season(rel) or 1
-                        detected[rel] = f"S{season_num:02d}E{ep_num:02d}"
-    return detected
 
 
 # Directories ignored by Plex's TV/Movie scanners during directory discovery (from Plex VideoFiles.py)
@@ -319,9 +164,11 @@ def build_episode_mapping_entries(
 
     rel_files = scan_folder_video_files(target_dir, video_exts=video_exts)
     sample_flags = {rel: is_sample_video(target_dir / rel) for rel in rel_files}
-    non_sample_files = [rel for rel in rel_files if not sample_flags[rel]]
-    base_hints = {rel: ("" if sample_flags[rel] else detect_episode_hint(rel)) for rel in rel_files}
-    ctx_hints = _detect_contextual_episodes(non_sample_files, base_hints)
+    parsed = parse_folder(
+        rel_files,
+        skip={rel for rel in rel_files if sample_flags[rel]},
+        video_exts=video_exts,
+    )
 
     # Compute deterministic _MovarrLinks/ relative paths for files inside Plex-ignored directories
     ignored_dir_rels = [rel for rel in rel_files if plex_ignored_dir_segment(rel)]
@@ -333,7 +180,7 @@ def build_episode_mapping_entries(
     entries: list[dict[str, Any]] = []
     for rel in rel_files:
         is_sample = sample_flags[rel]
-        auto_hint = "" if is_sample else (base_hints[rel] or ctx_hints.get(rel, ""))
+        auto_hint = "" if is_sample else parsed[rel].episode_hint
         dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
         ignored_dir = plex_ignored_dir_segment(rel)
         bridge_rel = ""

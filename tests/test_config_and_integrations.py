@@ -599,21 +599,21 @@ class TestConfigAndIntegrations(unittest.TestCase):
         from movarr.core.plexmatch import (
             build_episode_mapping_entries,
             build_plexmatch_content,
-            detect_episode_hint,
             scan_folder_video_files,
             sync_plexignore_file,
         )
+        from movarr.core.title_parser import parse
 
         # Case 1: Space-separated episode numbers (with bracketed tag or end of stem)
         self.assertEqual(
-            detect_episode_hint("[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC].mkv"),
+            parse("[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC].mkv").episode_hint,
             "S01E01",
         )
-        self.assertEqual(detect_episode_hint("Kemono Friends 12.mkv"), "S01E12")
-        self.assertEqual(detect_episode_hint("Season 2/Kemono Friends 03 [1080p].mkv"), "S02E03")
+        self.assertEqual(parse("Kemono Friends 12.mkv").episode_hint, "S01E12")
+        self.assertEqual(parse("Season 2/Kemono Friends 03 [1080p].mkv").episode_hint, "S02E03")
         # Specials / extras must still NOT be auto-guessed as regular episodes
-        self.assertEqual(detect_episode_hint("[Beatrice-Raws] Kemono Friends SP1 [BDRip].mkv"), "")
-        self.assertEqual(detect_episode_hint("Kemono Friends 2017 [BDRip].mkv"), "")
+        self.assertEqual(parse("[Beatrice-Raws] Kemono Friends SP1 [BDRip].mkv").episode_hint, "")
+        self.assertEqual(parse("Kemono Friends 2017 [BDRip].mkv").episode_hint, "")
 
         with tempfile.TemporaryDirectory() as td:
             show_dir = Path(td) / "Kemono Friends"

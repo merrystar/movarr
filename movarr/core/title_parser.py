@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import unicodedata
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -333,14 +334,27 @@ def _compile_adult_patterns_cached(keywords: tuple[str, ...]) -> tuple[re.Patter
 _ADULT_PATTERNS = _compile_adult_patterns_cached(tuple(DEFAULT_ADULT_KEYWORDS))
 
 
+def adult_patterns_for(keywords: list[str] | None = None) -> tuple[re.Pattern[str], ...]:
+    """Return compiled adult-guard patterns. None uses built-in defaults; a list (even empty) replaces them."""
+    if keywords is None:
+        return _ADULT_PATTERNS
+    return _compile_adult_patterns_cached(tuple(keywords))
+
+
+def name_matches_adult_patterns(name: str, patterns: tuple[re.Pattern[str], ...] | list[re.Pattern[str]]) -> bool:
+    """Return True if `name` matches any compiled adult pattern, including an underscore-to-space copy."""
+    normalized = name.replace("_", " ") if "_" in name else ""
+    return any(p.search(name) or (normalized and p.search(normalized)) for p in patterns)
+
+
 def is_adult_suspect(name: str, keywords: list[str] | None = None) -> bool:
     """Return True if the filename matches built-in or custom adult guard patterns.
 
     Also tests an underscore-to-space copy so concise \\b regexes match tokens like _RJ123456_ or fc2_ppv.
+    Kept as a module-level helper for standalone use, unit tests, and the CLI; parser instances compile
+    patterns once at construction and match through name_matches_adult_patterns.
     """
-    patterns = _ADULT_PATTERNS if keywords is None else _compile_adult_patterns_cached(tuple(keywords))
-    normalized = name.replace("_", " ") if "_" in name else ""
-    return any(p.search(name) or (normalized and p.search(normalized)) for p in patterns)
+    return name_matches_adult_patterns(name, adult_patterns_for(keywords))
 
 
 _SPLIT_MOVIE_PART_RE = re.compile(
@@ -544,6 +558,301 @@ def parse_titles(
     return titles
 
 
+@dataclass
+class TitleParseResult:
+    """Common title-parser output: titles, year, TV flag, season/episode, special/OVA flag, and adult suspect."""
+
+    titles: list[str]
+    year: int | None = None
+    is_tv: bool = False
+    season: int | None = None
+    episode: int | None = None
+    episode_end: int | None = None
+    is_special: bool = False
+    episode_hint: str = ""
+    adult_suspect: bool = False
+
+
+# Explicit SxxEyy (optionally multi-episode S01E01-E02)
+_RE_SXXEXX = re.compile(
+    r"(?<![A-Za-z0-9])S(?P<s>\d{1,2})[\s._-]*E(?P<e1>\d{1,3})(?:[\s._-]*-?[\s._-]*E?(?P<e2>\d{1,3}))?(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+# Alternate 1x02 notation
+_RE_NXNN = re.compile(r"(?<![A-Za-z0-9])(?P<s>\d{1,2})x(?P<e>\d{1,3})(?![A-Za-z0-9])", re.IGNORECASE)
+# Season hint in parent directory names
+_RE_DIR_SEASON = re.compile(
+    r"(?:^|[\s._\-\[\(])(?:Season[\s._-]*|S)(?P<s>\d{1,2})(?:$|[\s._\-\]\)])"
+    r"|(?P<ord>\d)(?:st|nd|rd|th)\s*Season"
+    r"|第(?P<cjk>[0-9一二三四五六七八九十]+)[季期]",
+    re.IGNORECASE,
+)
+# Ambiguous / special / extra keywords that must NEVER be guessed as regular SxxEyy
+_RE_SPECIAL_OR_EXTRA = re.compile(
+    r"(?:^|[\s._\-\[\(\/])("
+    r"SP\d*|OVA\d*|OAD\d*|OAV\d*|Specials?|Extras?|Bonus|Menus?|NCOP\d*|NCED\d*|"
+    r"OP\d*|ED\d*|PV\d*|CM\d*|Trailers?|Teasers?|Featurettes?|Shorts?|Mini|Preview"
+    r")(?:$|[\s._\-\]\)\/])",
+    re.IGNORECASE,
+)
+# Standalone single-letter "S" directory (e.g. "S/Umaru-chan S - 01.mkv")
+_RE_SINGLE_S_DIR = re.compile(r"(?:^|/)S(?:/|$)")
+# Anime / standalone episode numbers when no explicit SxxEyy exists
+_RE_STANDALONE_EP = re.compile(
+    r"(?:[\s._\-]+(?:EP?|#)\s*(?P<ep1>\d{1,3})(?![0-9pPiI])"
+    r"|(?:\s+-\s+|\[)(?P<ep2>\d{2,3})(?:v\d)?(?:\s*[\]\(\s._\-]|$)"
+    r"|第\s*(?P<ep3>\d{1,3})\s*[話话集]"
+    r"|제\s*(?P<ep4>\d{1,3})\s*화)",
+    re.IGNORECASE,
+)
+# Space-separated 2-3 digit episode number before bracketed metadata or end of stem
+# e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Kemono Friends 01"
+_RE_SPACE_NUM_EP = re.compile(
+    r"\s+(?P<ep>\d{2,3})(?:v\d)?(?=\s*[\[\(]|$)",
+    re.IGNORECASE,
+)
+# Tokenized space-delimited number candidate for folder-context episode detection
+_RE_CONTEXT_NUM = re.compile(r"(?<=\s)(\d{1,3})(?:v\d)?(?=\s|$)", re.IGNORECASE)
+
+_CJK_NUM_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_EXCLUDED_EP_NUMS = {480, 576, 720, 1080, 2160, 264, 265}
+
+
+def _normalize_rel_path(name: str) -> str:
+    return str(name or "").replace("\\", "/").strip("/")
+
+
+def _basename_for_parse(name: str) -> str:
+    """Use the filename segment so parent folders do not leak into title/year/TV parsing."""
+    norm = _normalize_rel_path(name)
+    return norm.rsplit("/", 1)[-1] if norm else str(name or "")
+
+
+def is_special_or_extra_path(rel_posix: str) -> bool:
+    """Return True when a relative path looks like a special, OVA, extra, or single-letter S folder."""
+    norm = _normalize_rel_path(rel_posix)
+    if not norm:
+        return False
+    return bool(_RE_SINGLE_S_DIR.search(norm) or _RE_SPECIAL_OR_EXTRA.search(norm))
+
+
+def extract_dir_season(rel_posix: str) -> int | None:
+    """Extract an unambiguous season number from parent directory segments."""
+    parts = _normalize_rel_path(rel_posix).split("/")[:-1]
+    for seg in reversed(parts):
+        m = _RE_DIR_SEASON.search(seg)
+        if not m:
+            continue
+        if m.group("s"):
+            return int(m.group("s"))
+        if m.group("ord"):
+            return int(m.group("ord"))
+        cjk = m.group("cjk")
+        if cjk:
+            if cjk.isdigit():
+                return int(cjk)
+            if cjk in _CJK_NUM_MAP:
+                return _CJK_NUM_MAP[cjk]
+    return None
+
+
+def detect_episode_hint(rel_posix: str) -> str:
+    """Detect an unambiguous Plex episode hint (e.g. 'S01E02') from a relative video path.
+
+    Returns '' for specials, OVAs, extras, or ambiguous filenames (never guesses special numbering).
+    Parent directory segments in rel_posix supply season context when the filename has only an episode number.
+    """
+    norm = _normalize_rel_path(rel_posix)
+    if not norm:
+        return ""
+
+    # Never auto-guess specials, OVAs, OADs, extras, or single-letter 'S/' short folders
+    if is_special_or_extra_path(norm):
+        return ""
+
+    fname = norm.rsplit("/", 1)[-1]
+    stem = Path(fname).stem
+
+    # Case 1: Explicit SxxEyy in filename
+    m = _RE_SXXEXX.search(stem)
+    if m:
+        s_num = int(m.group("s"))
+        e1 = int(m.group("e1"))
+        e2 = m.group("e2")
+        if s_num == 0:
+            # S00Exx is Specials -> leave for explicit mapping unless already unambiguous S00E01
+            return f"S00E{e1:02d}"
+        if e2:
+            return f"S{s_num:02d}E{e1:02d}-E{int(e2):02d}"
+        return f"S{s_num:02d}E{e1:02d}"
+
+    # Case 2: Alternate 1x02 in filename
+    m_x = _RE_NXNN.search(stem)
+    if m_x:
+        s_num = int(m_x.group("s"))
+        e_num = int(m_x.group("e"))
+        if s_num > 0:
+            return f"S{s_num:02d}E{e_num:02d}"
+
+    # Case 3: Standalone episode number (e.g. '- 12', '[12]', 'EP05') combined with parent season or Season 1
+    m_ep = _RE_STANDALONE_EP.search(stem)
+    if m_ep:
+        raw_ep = m_ep.group("ep1") or m_ep.group("ep2") or m_ep.group("ep3") or m_ep.group("ep4")
+        if raw_ep:
+            ep_num = int(raw_ep)
+            if ep_num > 0 and ep_num not in _EXCLUDED_EP_NUMS and not (1900 <= ep_num <= 2099):
+                season_num = extract_dir_season(norm) or 1
+                return f"S{season_num:02d}E{ep_num:02d}"
+
+    # Case 4: Space-separated 2-3 digit episode before bracketed tags or end of stem
+    # e.g. "[Beatrice-Raws] Kemono Friends 01 [BDRip 1920x1080 x264 FLAC]" or "Show 01"
+    space_matches = list(_RE_SPACE_NUM_EP.finditer(stem))
+    for m_sp in reversed(space_matches):
+        ep_num = int(m_sp.group("ep"))
+        if ep_num > 0 and ep_num not in _EXCLUDED_EP_NUMS and not (1900 <= ep_num <= 2099):
+            season_num = extract_dir_season(norm) or 1
+            return f"S{season_num:02d}E{ep_num:02d}"
+
+    return ""
+
+
+def detect_contextual_episodes(rel_files: list[str], already_detected: dict[str, str]) -> dict[str, str]:
+    """Detect space-delimited episode numbers with trailing subtitles using sibling filenames in the same folder.
+
+    Example: "Show 01 Savanna.mkv" and "Show 02 Jungle.mkv" share the prefix "show" with varying numbers,
+    so they are confidently detected as S01E01 and S01E02 without false-positiving fixed title numbers.
+    """
+    by_dir: dict[str, list[str]] = {}
+    for rel in rel_files:
+        if already_detected.get(rel):
+            continue
+        if is_special_or_extra_path(rel):
+            continue
+        dir_group = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        by_dir.setdefault(dir_group, []).append(rel)
+
+    detected: dict[str, str] = {}
+    for _dir_group, group_files in by_dir.items():
+        if len(group_files) < 2:
+            continue
+        # Map normalized prefix -> list of (rel_path, ep_num)
+        prefix_groups: dict[str, list[tuple[str, int]]] = {}
+        for rel in group_files:
+            stem = Path(rel.rsplit("/", 1)[-1]).stem
+            for m in _RE_CONTEXT_NUM.finditer(stem):
+                ep_num = int(m.group(1))
+                if ep_num <= 0 or ep_num in _EXCLUDED_EP_NUMS or (1900 <= ep_num <= 2099):
+                    continue
+                prefix = stem[: m.start()].strip().lower()
+                if len(prefix) < 2:
+                    continue
+                prefix_groups.setdefault(prefix, []).append((rel, ep_num))
+                break  # First valid space-delimited number after prefix
+
+        for _prefix, items in prefix_groups.items():
+            distinct_nums = {num for _, num in items}
+            if len(items) >= 2 and len(distinct_nums) >= 2:
+                for rel, ep_num in items:
+                    if rel not in detected:
+                        season_num = extract_dir_season(rel) or 1
+                        detected[rel] = f"S{season_num:02d}E{ep_num:02d}"
+    return detected
+
+
+def _season_episode_from_hint(hint: str) -> tuple[int | None, int | None, int | None]:
+    """Split a Plex episode hint into (season, episode, episode_end)."""
+    val = str(hint or "").strip().upper()
+    if not val:
+        return None, None, None
+    m = _RE_SXXEXX.match(val)
+    if not m:
+        return None, None, None
+    season = int(m.group("s"))
+    episode = int(m.group("e1"))
+    e2 = m.group("e2")
+    return season, episode, int(e2) if e2 else None
+
+
+def parse(
+    name: str,
+    video_exts: set[str] | frozenset[str] | None = None,
+    inner_name: str | None = None,
+) -> TitleParseResult:
+    """Parse titles, year, TV flag, season/episode, special/OVA status, and adult suspect in one call.
+
+    Folder context is carried on `name` itself: pass a relative POSIX path (e.g. 'Season 2/Show - 05.mkv')
+    so parent directory segments can supply the season. Sibling-file detection is a separate folder pass
+    (`parse_folder`) because one filename cannot see the other files in the same directory.
+    `inner_name` is accepted for Title Parser interface compatibility and is unused by the built-in parser.
+    Adult detection uses built-in default patterns only; parser instances inject user keywords at creation.
+    """
+    del inner_name  # Built-in parse_titles/parse_year/has_tv_pattern historically ignore inner_name.
+    file_name = _basename_for_parse(name)
+    titles = parse_titles(file_name, video_exts)
+    year = parse_year(file_name, video_exts)
+    is_tv = has_tv_pattern(file_name)
+    hint = detect_episode_hint(name)
+    season, episode, episode_end = _season_episode_from_hint(hint)
+    if season is None:
+        season = extract_dir_season(name)
+    return TitleParseResult(
+        titles=titles,
+        year=year,
+        is_tv=is_tv,
+        season=season,
+        episode=episode,
+        episode_end=episode_end,
+        is_special=is_special_or_extra_path(name),
+        episode_hint=hint,
+        adult_suspect=is_adult_suspect(name),
+    )
+
+
+def parse_folder(
+    rel_files: list[str],
+    *,
+    skip: set[str] | frozenset[str] | None = None,
+    video_exts: set[str] | frozenset[str] | None = None,
+) -> dict[str, TitleParseResult]:
+    """Parse each relative path, then fill sibling-context episode hints for files that still have none.
+
+    `skip` marks files that must not be auto-detected (for example sample clips). Sibling context is
+    applied only within the same parent directory, matching the previous plexmatch folder pass.
+    """
+    skipped = {str(p).replace("\\", "/").strip("/") for p in (skip or set()) if str(p).strip()}
+    results: dict[str, TitleParseResult] = {}
+    already: dict[str, str] = {}
+    for rel in rel_files:
+        key = str(rel).replace("\\", "/").strip("/")
+        if key in skipped:
+            parsed = parse(key, video_exts)
+            results[rel] = replace(parsed, season=None, episode=None, episode_end=None, episode_hint="")
+            already[key] = ""
+            continue
+        parsed = parse(key, video_exts)
+        results[rel] = parsed
+        already[key] = parsed.episode_hint
+
+    ctx_hints = detect_contextual_episodes(
+        [str(rel).replace("\\", "/").strip("/") for rel in rel_files if str(rel).replace("\\", "/").strip("/") not in skipped],
+        already,
+    )
+    for rel, parsed in list(results.items()):
+        key = str(rel).replace("\\", "/").strip("/")
+        hint = ctx_hints.get(key, "")
+        if not hint or parsed.episode_hint:
+            continue
+        season, episode, episode_end = _season_episode_from_hint(hint)
+        results[rel] = replace(
+            parsed,
+            season=season,
+            episode=episode,
+            episode_end=episode_end,
+            episode_hint=hint,
+        )
+    return results
+
+
 _BONUS_VIDEO_RE = re.compile(
     rf"{_WB_L}(?:sample|trailer|teaser|ncop\d*|nced\d*|pv\d*|cm\d*|menu|bonus|extras?|featurettes?|creditless|preview|rarbg){_WB_R}",
     re.IGNORECASE,
@@ -643,14 +952,20 @@ if __name__ == "__main__":
         print("Usage: python3 title_parser.py <filename> [filename ...]", file=sys.stderr)
         sys.exit(2)
     for arg in sys.argv[1:]:
+        parsed = parse(arg)
         print(
             json.dumps(
                 {
                     "input": arg,
-                    "titles": parse_titles(arg),
-                    "year": parse_year(arg),
-                    "tv_pattern": has_tv_pattern(arg),
-                    "adult_suspect": is_adult_suspect(arg),
+                    "titles": parsed.titles,
+                    "year": parsed.year,
+                    "tv_pattern": parsed.is_tv,
+                    "adult_suspect": parsed.adult_suspect,
+                    "season": parsed.season,
+                    "episode": parsed.episode,
+                    "episode_end": parsed.episode_end,
+                    "is_special": parsed.is_special,
+                    "episode_hint": parsed.episode_hint,
                 },
                 ensure_ascii=False,
             )

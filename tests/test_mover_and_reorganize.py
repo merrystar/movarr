@@ -1437,17 +1437,17 @@ class TestMoverAndReorganize(unittest.TestCase):
             MANAGED_EPISODES_END,
             MANAGED_EPISODES_START,
             build_episode_mapping_entries,
-            detect_episode_hint,
         )
+        from movarr.core.title_parser import parse
         from movarr.integrations.clients import write_plexmatch_if_needed
 
         # 1) Auto-detection handles standard episodes and never guesses specials/OVAs/S shorts
-        self.assertEqual(detect_episode_hint("[ReinForce] Himouto! Umaru-chan - 01 (BDRip 1920x1080).mkv"), "S01E01")
-        self.assertEqual(detect_episode_hint("Season 02/Show - 05.mkv"), "S02E05")
-        self.assertEqual(detect_episode_hint("Black.Mirror.S03E04.1080p.mkv"), "S03E04")
-        self.assertEqual(detect_episode_hint("S/Himouto! Umaru-chan S - 01.mkv"), "")
-        self.assertEqual(detect_episode_hint("OVA/Himouto! Umaru-chan - OAD 01.mkv"), "")
-        self.assertEqual(detect_episode_hint("Extras/NCOP01.mkv"), "")
+        self.assertEqual(parse("[ReinForce] Himouto! Umaru-chan - 01 (BDRip 1920x1080).mkv").episode_hint, "S01E01")
+        self.assertEqual(parse("Season 02/Show - 05.mkv").episode_hint, "S02E05")
+        self.assertEqual(parse("Black.Mirror.S03E04.1080p.mkv").episode_hint, "S03E04")
+        self.assertEqual(parse("S/Himouto! Umaru-chan S - 01.mkv").episode_hint, "")
+        self.assertEqual(parse("OVA/Himouto! Umaru-chan - OAD 01.mkv").episode_hint, "")
+        self.assertEqual(parse("Extras/NCOP01.mkv").episode_hint, "")
 
         with tempfile.TemporaryDirectory() as td:
             show_dir = Path(td) / "Himouto! Umaru-chan (2015)"

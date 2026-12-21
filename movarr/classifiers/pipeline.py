@@ -46,9 +46,10 @@ def _extract_parser_hints(
 ) -> tuple[list[str], int | None, bool]:
     """Extract (search_queries, year, tv_hint) from an item name and representative inner files."""
     primary_inner = inner_files[0] if inner_files else None
-    titles = tp.parse_titles(name, video_exts, inner_name=primary_inner)
-    year = tp.parse_year(name, video_exts, inner_name=primary_inner)
-    tv_hint = tp.has_tv_pattern(name, inner_name=primary_inner) or (
+    parsed = tp.parse(name, video_exts, inner_name=primary_inner)
+    titles = list(parsed.titles)
+    year = parsed.year
+    tv_hint = parsed.is_tv or (
         video_count >= 2 and not is_split_movie
     )
 
@@ -56,11 +57,12 @@ def _extract_parser_hints(
         title_counts: dict[str, int] = {}
         title_casing: dict[str, str] = {}
         for fn in inner_files:
+            inner = tp.parse(fn, video_exts)
             if year is None:
-                year = tp.parse_year(fn, video_exts)
-            if not tv_hint and tp.has_tv_pattern(fn):
+                year = inner.year
+            if not tv_hint and inner.is_tv:
                 tv_hint = True
-            for cand in tp.parse_titles(fn, video_exts):
+            for cand in inner.titles:
                 # Allow short real primary titles like "Up"/"It"/"Her"; skip pure-number names like "01"
                 if not has_unicode_letters(cand):
                     continue
@@ -163,7 +165,7 @@ async def _classify_item_core(
         tp_chain = [cfg.title_parser]
     tp_custom = settings.custom_title_parser or cfg.custom_title_parser
     primary_tp_id = tp_chain[0] if tp_chain else "builtin"
-    tp = resolve_title_parser(primary_tp_id, tp_custom)
+    tp = resolve_title_parser(primary_tp_id, tp_custom, adult_keywords=settings.adult_keywords)
 
     # For directory items, inspect up to 5 largest non-bonus inner video files to enrich hints & privacy checks
     inner_files = collect_representative_video_names(path, video_exts) if path.is_dir() else []
@@ -171,10 +173,14 @@ async def _classify_item_core(
 
     adult_cat_id = settings.adult_target_category
     # Case 4a: Adult keyword guard -> check folder/file name AND representative inner video filenames
-    adult_flagged = settings.adult_guard_enabled and (
-        tp.is_adult_suspect(name, settings.adult_keywords)
-        or any(tp.is_adult_suspect(fn, settings.adult_keywords) for fn in inner_files)
-    )
+    adult_flagged = False
+    if settings.adult_guard_enabled:
+        adult_flagged = tp.parse(name, video_exts).adult_suspect
+        if not adult_flagged:
+            for fn in inner_files:
+                if tp.parse(fn, video_exts).adult_suspect:
+                    adult_flagged = True
+                    break
     if adult_flagged:
         if settings.adult_auto_move and adult_cat_id:
             return Classification(
@@ -208,7 +214,7 @@ async def _classify_item_core(
         )
 
     main_video_count = count_main_video_files(path, video_exts) if (path.is_dir() and video_count > 1) else video_count
-    split_movie = is_split_movie_files(inner_files) and not tp.has_tv_pattern(name)
+    split_movie = is_split_movie_files(inner_files) and not tp.parse(name, video_exts).is_tv
     effective_single_movie = (main_video_count == 1) or split_movie
     titles, year, tv_hint = _extract_parser_hints(
         tp, name, video_exts, main_video_count, inner_files, is_split_movie=split_movie
@@ -256,7 +262,7 @@ async def _classify_item_core(
             log.debug("[classifier] Skipping uninstalled fallback title parser: %s", fallback_pid)
             continue
         try:
-            fb_tp = resolve_title_parser(fallback_pid, tp_custom)
+            fb_tp = resolve_title_parser(fallback_pid, tp_custom, adult_keywords=settings.adult_keywords)
             fb_titles, fb_year, fb_tv_hint = _extract_parser_hints(
                 fb_tp, name, video_exts, video_count, inner_files, is_split_movie=split_movie
             )
