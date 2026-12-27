@@ -284,9 +284,13 @@ async def _move_paths(
 
         def _do_local_move() -> None:
             if local_src.lstat().st_dev == local_dst_dir.lstat().st_dev:
-                os.replace(local_src, local_dst)
-            else:
-                _cross_device_move(local_src, local_dst)
+                try:
+                    os.replace(local_src, local_dst)
+                    return
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
+            _cross_device_move(local_src, local_dst)
 
         await asyncio.to_thread(_do_local_move)
         return
