@@ -788,7 +788,6 @@
   "plexmatch_fmt_regular": "정규 회차",
   "plexmatch_fmt_multi": "합본",
   "plexmatch_fmt_special": "스페셜·OVA",
-  "plexmatch_fmt_blank": "빈 칸 = 제외",
   "plexmatch_fmt_sp_note": "SP는 S00의 별칭이며, Plex에는 스페셜 시즌이 1개(Season 00)뿐입니다.",
   "plexmatch_dup_warning": "중복된 회차 슬롯이 있습니다: {slots} — SP01과 S00E01은 같은 슬롯이며, Plex에서는 뒤쪽 줄이 앞쪽 줄을 덮어씁니다.",
   "plexmatch_include_episodes_title": ".plexmatch에 파일별 에피소드 매핑 포함",

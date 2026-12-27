@@ -786,7 +786,6 @@
   "plexmatch_fmt_regular": "Regular",
   "plexmatch_fmt_multi": "Multi-ep",
   "plexmatch_fmt_special": "Specials / OVA",
-  "plexmatch_fmt_blank": "Blank = omit",
   "plexmatch_fmt_sp_note": "SP is an alias for S00 (Plex has only one Specials season).",
   "plexmatch_dup_warning": "Duplicate episode slot(s): {slots} — SP01 and S00E01 refer to the same slot, and later lines override earlier ones in Plex.",
   "plexmatch_include_episodes_title": "Include per-file episode mappings in .plexmatch",

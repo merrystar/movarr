@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, MoreVertical } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleHelp, MoreVertical } from 'lucide-svelte';
   import Button from '../components/Button.svelte';
   import Chip from '../components/Chip.svelte';
   import DownloadsPanel from '../components/DownloadsPanel.svelte';
@@ -457,6 +457,17 @@
     return plexmatchData.entries.filter(
       (e) => plexmatchBatchFolder === '__all__' || e.dir_group === plexmatchBatchFolder,
     );
+  });
+
+  const plexmatchBatchFolderOptions = $derived.by<SelectOption[]>(() => {
+    if (!plexmatchData) return [];
+    return [
+      { value: '__all__', label: `All (${plexmatchData.entries.length})` },
+      ...plexmatchDirGroups.map((grp) => ({
+        value: grp,
+        label: grp || m.plexmatch_root_folder(),
+      })),
+    ];
   });
 
   const plexmatchBatchAllIgnored = $derived.by(() => {
@@ -1866,19 +1877,14 @@
         <p class="py-4 text-center text-xs text-ink-muted">{m.plexmatch_empty()}</p>
       {:else}
         <div class="flex flex-wrap items-end gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
-          <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
+          <div class="flex w-44 flex-col gap-1 text-[11px] text-ink-muted">
             <span>{m.plexmatch_batch_folder()}</span>
-            <select
+            <SearchableSelect
+              options={plexmatchBatchFolderOptions}
               bind:value={plexmatchBatchFolder}
-              title={plexmatchBatchFolder === '__all__' ? undefined : plexmatchBatchFolder}
-              class="field-select h-7 w-44 truncate py-0 text-xs"
-            >
-              <option value="__all__">All ({plexmatchData.entries.length})</option>
-              {#each plexmatchDirGroups as grp (grp)}
-                <option value={grp}>{grp || m.plexmatch_root_folder()}</option>
-              {/each}
-            </select>
-          </label>
+              compact={true}
+            />
+          </div>
           <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
             <span>{m.plexmatch_batch_start()}</span>
             <input
@@ -1901,14 +1907,21 @@
           </div>
         </div>
 
-        <div class="rounded-lg border border-line-subtle bg-surface-subtle/60 px-3 py-2 text-[11px] text-ink-muted space-y-1">
+        <div class="rounded-lg border border-line-subtle bg-surface-subtle/60 px-3 py-2 text-[11px] text-ink-muted">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{m.plexmatch_fmt_regular()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01</code></span>
             <span>{m.plexmatch_fmt_multi()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01-E02</code></span>
-            <span>{m.plexmatch_fmt_special()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S00E01</code> / <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">SP01</code></span>
-            <span>{m.plexmatch_fmt_blank()}</span>
+            <span class="inline-flex items-center gap-1">
+              <span>{m.plexmatch_fmt_special()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S00E01</code> / <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">SP01</code></span>
+              <span
+                data-tooltip={m.plexmatch_fmt_sp_note()}
+                aria-label={m.plexmatch_fmt_sp_note()}
+                class="inline-flex cursor-help items-center text-ink-muted transition-colors hover:text-accent"
+              >
+                <CircleHelp class="h-3.5 w-3.5" />
+              </span>
+            </span>
           </div>
-          <div class="text-[10.5px] text-ink-muted/90">{m.plexmatch_fmt_sp_note()}</div>
         </div>
 
         {#if plexmatchDuplicateSlots.length > 0}

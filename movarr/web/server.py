@@ -1422,10 +1422,11 @@ def create_fastapi_app(
                     existing_text = pm_path.read_text(encoding="utf-8")
                 except OSError:
                     existing_text = ""
+            media_type = str(meta_dict.get("media_type") or rec.get("media_type") or "").strip().lower()
             if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
                 include_episodes = bool(meta_dict["plexmatch_include_episodes"])
             else:
-                include_episodes = MANAGED_EPISODES_START in existing_text
+                include_episodes = (MANAGED_EPISODES_START in existing_text) or (media_type == "tv")
             custom_lines = extract_custom_plexmatch_lines(existing_text)
             preview = build_plexmatch_content(
                 title=title,

@@ -4,14 +4,17 @@
   import DropdownMenu from './DropdownMenu.svelte';
   import type { SelectOption } from '../types';
 
+  const AUTO_SEARCH_THRESHOLD = 8;
+
   interface Props {
     options: SelectOption[];
     value: string;
     placeholder?: string;
     searchPlaceholder?: string;
-    searchable?: boolean;
+    searchable?: boolean | 'auto';
     disabled?: boolean;
     compact?: boolean;
+    menuMinWidth?: number;
     onchange?: (value: string) => void;
   }
 
@@ -20,11 +23,16 @@
     value = $bindable(''),
     placeholder = '',
     searchPlaceholder = '',
-    searchable = true,
+    searchable = 'auto',
     disabled = false,
     compact = false,
+    menuMinWidth = 180,
     onchange,
   }: Props = $props();
+
+  const showSearch = $derived(
+    searchable === 'auto' ? options.length >= AUTO_SEARCH_THRESHOLD : searchable
+  );
 
   let open = $state(false);
   let query = $state('');
@@ -49,7 +57,7 @@
       : options
   );
 
-  const estHeight = $derived(Math.min(280, Math.max(80, filtered.length * 34 + (searchable ? 42 : 12))));
+  const estHeight = $derived(Math.min(280, Math.max(80, filtered.length * 34 + (showSearch ? 42 : 12))));
 
   function toggleOpen() {
     if (disabled) return;
@@ -57,7 +65,9 @@
     if (open) {
       query = '';
       highlightIdx = Math.max(0, filtered.findIndex((o) => o.value === value));
-      queueMicrotask(() => searchInputEl?.focus({ preventScroll: true }));
+      if (showSearch) {
+        queueMicrotask(() => searchInputEl?.focus({ preventScroll: true }));
+      }
     }
   }
 
@@ -73,6 +83,7 @@
     if (e.key === 'Escape') {
       open = false;
       e.preventDefault();
+      e.stopPropagation();
     } else if (e.key === 'ArrowDown') {
       highlightIdx = Math.min(filtered.length - 1, highlightIdx + 1);
       e.preventDefault();
@@ -100,6 +111,7 @@
     bind:this={triggerEl}
     type="button"
     {disabled}
+    title={hasSelection ? selectedLabel : undefined}
     onclick={toggleOpen}
     class={`flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-surface-subtle text-left text-ink transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
       compact ? 'h-[30px] px-2.5 text-xs' : 'h-[38px] px-3 text-sm'
@@ -113,11 +125,12 @@
     {open}
     anchor={triggerEl}
     container={containerEl}
-    minWidth={180}
+    minWidth={menuMinWidth}
     estimatedHeight={estHeight}
+    fitContent={true}
     onclose={() => { open = false; }}
   >
-      {#if searchable}
+      {#if showSearch}
         <div class="flex items-center gap-2 border-b border-line-subtle px-2.5 py-2">
           <Search class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
           <input
@@ -138,6 +151,7 @@
           {#each filtered as opt, idx (opt.value + ':' + idx)}
             <button
               type="button"
+              title={opt.label}
               onclick={() => selectOption(opt)}
               onmouseenter={() => { highlightIdx = idx; }}
               class={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm transition-colors ${

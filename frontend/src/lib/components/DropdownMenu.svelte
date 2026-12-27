@@ -7,6 +7,7 @@
     container?: HTMLElement | undefined;
     minWidth?: number;
     estimatedHeight?: number;
+    fitContent?: boolean;
     onclose: () => void;
     children: Snippet;
   }
@@ -17,6 +18,7 @@
     container,
     minWidth = 180,
     estimatedHeight = 260,
+    fitContent = false,
     onclose,
     children,
   }: Props = $props();
@@ -26,17 +28,27 @@
   function applyPosition(node: HTMLElement | undefined = menuEl) {
     if (!anchor || !node) return;
     const rect = anchor.getBoundingClientRect();
-    const width = Math.min(Math.max(rect.width, minWidth), Math.max(220, window.innerWidth - 16));
+    const maxW = Math.max(220, window.innerWidth - 16);
+    const minW = Math.min(Math.max(rect.width, minWidth), maxW);
+    if (fitContent) {
+      node.style.minWidth = `${minW}px`;
+      node.style.maxWidth = `${maxW}px`;
+      node.style.width = 'max-content';
+    } else {
+      node.style.minWidth = '';
+      node.style.maxWidth = '';
+      node.style.width = `${minW}px`;
+    }
+    const actualWidth = fitContent ? Math.min(Math.max(node.getBoundingClientRect().width, minW), maxW) : minW;
     const spaceBelow = window.innerHeight - rect.bottom - 8;
     const spaceAbove = rect.top - 8;
     const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
     const docWidth = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
-    const left = Math.max(8, Math.min(rect.left + scrollX, docWidth - width - 8));
+    const left = Math.max(8, Math.min(rect.left + scrollX, docWidth - actualWidth - 8));
 
     node.style.left = `${left}px`;
-    node.style.width = `${width}px`;
     if (openUp) {
       node.style.top = `${Math.max(8, rect.top + scrollY - 4)}px`;
       node.style.transform = 'translateY(-100%)';
@@ -48,8 +60,8 @@
 
   // Mount dropdown directly under document.body with synchronous positioning so it never reflows at static flow
   function portal(node: HTMLElement) {
-    applyPosition(node);
     document.body.appendChild(node);
+    applyPosition(node);
     return {
       destroy() {
         node.remove();

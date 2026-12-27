@@ -5,11 +5,14 @@
   import DropdownMenu from './DropdownMenu.svelte';
   import type { SelectOption } from '../types';
 
+  const AUTO_SEARCH_THRESHOLD = 8;
+
   interface Props {
     options: SelectOption[];
     values: string[];
     placeholder?: string;
     searchPlaceholder?: string;
+    searchable?: boolean | 'auto';
     allowCustom?: boolean;
     showValueInDropdown?: boolean;
     onvalues?: (values: string[]) => void;
@@ -20,6 +23,7 @@
     values = $bindable<string[]>([]),
     placeholder = '',
     searchPlaceholder = '',
+    searchable = 'auto',
     allowCustom = true,
     showValueInDropdown = false,
     onvalues,
@@ -49,6 +53,14 @@
       : mergedOptions
   );
 
+  const showSearch = $derived(
+    allowCustom
+      ? true
+      : searchable === 'auto'
+        ? mergedOptions.length >= AUTO_SEARCH_THRESHOLD
+        : searchable
+  );
+
   const canAddCustom = $derived(
     allowCustom &&
       query.trim().length > 0 &&
@@ -63,7 +75,9 @@
     open = !open;
     if (open) {
       query = '';
-      queueMicrotask(() => searchInputEl?.focus({ preventScroll: true }));
+      if (showSearch) {
+        queueMicrotask(() => searchInputEl?.focus({ preventScroll: true }));
+      }
     }
   }
 
@@ -96,6 +110,7 @@
     if (e.key === 'Escape' && open) {
       open = false;
       e.preventDefault();
+      e.stopPropagation();
     } else if (e.key === 'Enter' && open && canAddCustom) {
       addCustom();
       e.preventDefault();
@@ -148,18 +163,21 @@
     container={containerEl}
     minWidth={220}
     estimatedHeight={280}
+    fitContent={true}
     onclose={() => { open = false; }}
   >
-      <div class="flex items-center gap-2 border-b border-line-subtle px-2.5 py-2">
-        <Search class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-        <input
-          bind:this={searchInputEl}
-          bind:value={query}
-          type="text"
-          placeholder={searchPlaceholder || m.select_search_countries()}
-          class="w-full bg-transparent text-xs text-ink placeholder-ink-muted focus:outline-none"
-        />
-      </div>
+      {#if showSearch}
+        <div class="flex items-center gap-2 border-b border-line-subtle px-2.5 py-2">
+          <Search class="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+          <input
+            bind:this={searchInputEl}
+            bind:value={query}
+            type="text"
+            placeholder={searchPlaceholder || m.select_search_countries()}
+            class="w-full bg-transparent text-xs text-ink placeholder-ink-muted focus:outline-none"
+          />
+        </div>
+      {/if}
 
       <div class="max-h-60 overflow-y-auto py-1">
         {#if canAddCustom}
@@ -179,6 +197,7 @@
             {@const checked = values.includes(opt.value)}
             <button
               type="button"
+              title={opt.label}
               onclick={() => toggleValue(opt.value)}
               class={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm transition-colors ${
                 checked ? 'bg-accent-soft text-accent-ink' : 'text-ink hover:bg-surface-hover'
