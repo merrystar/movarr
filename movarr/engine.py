@@ -391,7 +391,10 @@ class MovarrEngine:
             return True
         if dst_path.is_dir():
             try:
-                return any(child.is_symlink() for child in dst_path.iterdir())
+                # Season packs may keep every link inside subfolders
+                return any(
+                    os.path.islink(os.path.join(root, fn)) for root, _, files in os.walk(dst_path) for fn in files
+                )
             except OSError:
                 return False
         return False
