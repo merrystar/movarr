@@ -752,6 +752,7 @@ class MovarrEngine:
                 item_id=item_id,
                 status="moved",
                 category=rel_dir,
+                suggested="",
                 locale=locale,
                 matched_title=matched_title,
                 tmdb_id=tmdb_id,

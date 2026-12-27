@@ -889,7 +889,7 @@
 
   function getSelectedCat(it: TrackedItem): string {
     if (pickedCategory[it.id]) return pickedCategory[it.id];
-    if (it.suggested_id) return it.suggested_id;
+    if (it.status !== 'moved' && it.suggested_id) return it.suggested_id;
     return '';
   }
 
@@ -1312,21 +1312,21 @@
                     {badgeLbl}
                   </span>
                   {#if it.incomplete_meta}
-                    <Chip variant="warn" class="whitespace-nowrap">{m.badge_incomplete_meta()}</Chip>
+                    <Chip variant="warn" size="sm" class="whitespace-nowrap">{m.badge_incomplete_meta()}</Chip>
                   {/if}
                   {#if it.unmatched_meta}
-                    <Chip variant="neutral" class="whitespace-nowrap">{m.badge_unmatched_meta()}</Chip>
+                    <Chip variant="neutral" size="sm" class="whitespace-nowrap">{m.badge_unmatched_meta()}</Chip>
                   {/if}
                   {#if it.split_with?.length}
                     <span
                       class="cursor-help"
                       data-tooltip={m.badge_split_pack_tip({ others: it.split_with.slice(0, 3).join(', ') + (it.split_with.length > 3 ? ` (+${it.split_with.length - 3})` : '') })}
                     >
-                      <Chip variant="neutral" class="whitespace-nowrap">{m.badge_split_pack()}</Chip>
+                      <Chip variant="neutral" size="sm" class="whitespace-nowrap">{m.badge_split_pack()}</Chip>
                     </span>
                   {/if}
                   {#if it.has_custom_plexmatch}
-                    <Chip variant="accent" class="whitespace-nowrap">{m.badge_custom_plexmatch()}</Chip>
+                    <Chip variant="accent" size="sm" class="whitespace-nowrap">{m.badge_custom_plexmatch()}</Chip>
                   {/if}
                   {#if duplicateIdByItemId.has(it.id)}
                     {@const dup = duplicateIdByItemId.get(it.id)!}
@@ -1339,7 +1339,7 @@
                       data-tooltip={m.badge_duplicate_id_tip({ others: dup.others.slice(0, 3).join(', ') + (dup.others.length > 3 ? ` (+${dup.others.length - 3})` : '') })}
                       class="cursor-pointer transition-opacity hover:opacity-80"
                     >
-                      <Chip variant="warn" class="whitespace-nowrap">{m.badge_duplicate_id({ count: dup.count })}</Chip>
+                      <Chip variant="warn" size="sm" class="whitespace-nowrap">{m.badge_duplicate_id({ count: dup.count })}</Chip>
                     </button>
                   {/if}
                 </div>
