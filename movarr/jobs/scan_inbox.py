@@ -106,7 +106,7 @@ class ScanInboxJob(BaseJob):
                     ctx.set_progress(idx, total, stage="Scanning", detail=p.name)
                     continue
 
-                res = await classify_item(p, self.cfg, self.settings, tmdb, ai)
+                res = await classify_item(p, self.cfg, self.settings, tmdb, ai, allow_split=True)
                 ctx.log(
                     "INFO",
                     f"[DRY-RUN] {res.case_label} | action={res.action} | cat={res.category or '-'} | "
@@ -116,6 +116,13 @@ class ScanInboxJob(BaseJob):
                     cat = self.settings.get_category(res.category)
                     dst = f"{cat.folder}/{res.locale}/{p.name}" if (cat and res.locale) else (f"{cat.folder}/{p.name}" if cat else p.name)
                     planned_items.append({"src": p.name, "dst": dst, "reason": res.reason})
+                    for piece, p_res in res.split_pieces:
+                        p_cat = self.settings.get_category(p_res.category or "")
+                        planned_items.append({
+                            "src": f"{p.name}/{piece.main_video}",
+                            "dst": f"{p_cat.folder if p_cat else '-'}/{piece.inbox_name}",
+                            "reason": f"Split from mixed pack: {p_res.reason}",
+                        })
                     ctx.inc_metric("planned")
                 else:
                     skipped_items.append({"path": p.name, "case": res.case_label, "reason": res.reason})

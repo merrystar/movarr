@@ -261,7 +261,10 @@ def is_sample_video(path: Path) -> bool:
         return False
 
 
-def count_video_files(path: Path, video_exts: set[str] | None = None) -> int:
+def count_video_files(
+    path: Path, video_exts: set[str] | None = None, *, exclude: frozenset[str] = frozenset()
+) -> int:
+    """Count valid videos under path, ignoring relative POSIX paths listed in exclude."""
     exts = video_exts or set(DEFAULT_VIDEO_EXTENSIONS)
     if path.is_file() or path.is_symlink():
         return 1 if (is_valid_video_file(path, exts) and not is_sample_video(path)) else 0
@@ -273,6 +276,8 @@ def count_video_files(path: Path, video_exts: set[str] | None = None) -> int:
         rpath = Path(root)
         for fn in files:
             fp = rpath / fn
+            if exclude and fp.relative_to(path).as_posix() in exclude:
+                continue
             if is_valid_video_file(fp, exts) and not is_sample_video(fp):
                 count += 1
     return count

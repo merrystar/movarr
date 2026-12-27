@@ -220,6 +220,8 @@
   "general_public_url_desc": "Movarr URL used in notification links and ntfy action buttons. Enter an address reachable from your phone (e.g. LAN IP or reverse proxy domain).",
   "general_unknown_fallback": "Allow Unknown / Other Fallback for Missing Path Tokens",
   "general_unknown_fallback_desc": "When enabled, missing destination path tokens fall back to Other (country) or Unknown (year, genre, lang) to preserve folder depth. When disabled, items with missing tokens are sent to Queue for manual confirmation.",
+  "general_split_mixed": "Split Mixed TV and Movie Packs",
+  "general_split_mixed_desc": "When a folder contains both TV episodes and movies that belong to different categories, place the movies separately. Seeding continues in symlink mode and ends in other modes, as with regular moves. If a movie cannot be confirmed, the whole folder goes to Queue.",
   "plex_tv_sync_title": "Sync Plex TV Library Locations",
   "plex_tv_sync_warn": "Warning: Syncing replaces all existing folder locations configured in the selected Plex TV library with Movarr's generated subfolders.",
   "plex_no_mappings": "No Plex TV library mappings configured yet.",
@@ -819,6 +821,7 @@
   "queue_tip_undo": "Move this item back to Inbox and return it to pending manual classification",
   "queue_undo_title": "Undo Move?",
   "queue_undo_desc": "Return \"{name}\" back to Inbox and set its status to pending manual classification?",
+  "queue_undo_split_desc": "These items came from the same folder and will be merged back with it:",
 
   "placeholder_category": "Category",
   "placeholder_plex_library": "Plex Library",

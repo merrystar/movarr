@@ -865,6 +865,8 @@ _TINY_CLIP_RATIO = 0.05  # < 5% of the largest main video file
 def count_main_video_files(
     path: Path,
     video_exts: set[str] | frozenset[str] | None = None,
+    *,
+    exclude: frozenset[str] = frozenset(),
 ) -> int:
     """Count main feature/episode video files, excluding bonus/sample clips and tiny tracker bumpers (<5% & <50 MB)."""
     exts = video_exts if video_exts is not None else DEFAULT_VIDEO_EXTENSIONS
@@ -882,6 +884,8 @@ def count_main_video_files(
             if Path(fn).suffix.lower() not in exts:
                 continue
             fp = Path(root) / fn
+            if exclude and fp.relative_to(path).as_posix() in exclude:
+                continue
             try:
                 size = fp.stat().st_size
             except OSError:
@@ -915,6 +919,7 @@ def collect_representative_video_names(
     *,
     max_depth: int = 2,
     limit: int = 5,
+    exclude: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Return up to `limit` main video filenames inside a directory, excluding bonus/sample clips and sorted by size desc."""
     if not path.is_dir():
@@ -934,6 +939,8 @@ def collect_representative_video_names(
             if Path(fn).suffix.lower() not in exts:
                 continue
             full = Path(root) / fn
+            if exclude and full.relative_to(path).as_posix() in exclude:
+                continue
             try:
                 size = full.stat().st_size
             except OSError:

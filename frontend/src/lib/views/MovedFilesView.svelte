@@ -1461,6 +1461,14 @@
     <p class="text-xs leading-relaxed text-ink-secondary break-words">
       {m.queue_undo_desc({ name: confirmUndoItem.name })}
     </p>
+    {#if confirmUndoItem.split_with?.length}
+      <p class="mt-3 text-xs leading-relaxed text-ink-secondary">{m.queue_undo_split_desc()}</p>
+      <ul class="mt-1 list-disc pl-4 text-xs leading-relaxed text-ink-secondary break-words">
+        {#each confirmUndoItem.split_with as member}
+          <li>{member}</li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
   {#snippet actions()}
     <Button

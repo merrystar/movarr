@@ -28,12 +28,14 @@ from .core.media_meta import (
     resolve_meta_country,
     resolve_moved_item_category,
 )
+from .core.mixed_pack import dump_split, load_split, split_link_plans
 from .core.mover import (
     dir_has_only_plexmatch_and_junk,
     is_effectively_empty_dir,
     move_item_detailed,
     move_media_relative,
     move_media_to_inbox,
+    move_within_inbox,
     remove_empty_media_dir,
 )
 from .core.parser import render_destination_path, render_title_folder_name
@@ -106,6 +108,7 @@ class MovarrEngine:
                 self.state,
                 move_callback=self.execute_move,
                 prompt_callback=self._prompt_manual,
+                split_callback=self.execute_split,
             )
         )
         self.jobs.register(ImportExistingMediaJob(self.cfg, self.settings, self.state))
@@ -435,6 +438,9 @@ class MovarrEngine:
         elif not dl_failed:
             self._known_active_downloads.clear()
 
+        if not self.cfg.dry_run:
+            await self._recover_split_groups()
+
         for p in entries:
             rec = self.state.get(p.name)
             duplicate_existing_dst = ""
@@ -514,7 +520,7 @@ class MovarrEngine:
                     await self._prompt_manual(p.name, dup_result)
                 continue
 
-            result = await classify_item(p, self.cfg, self.settings, self.tmdb, self.ai)
+            result = await classify_item(p, self.cfg, self.settings, self.tmdb, self.ai, allow_split=True)
             log.info(
                 "[%s] %s -> action=%s category=%s locale=%s (%s)",
                 result.case_label, p.name, result.action, result.category, result.locale, result.reason,
@@ -529,7 +535,10 @@ class MovarrEngine:
             if self.cfg.dry_run:
                 continue
 
-            if result.action == "auto" and result.category:
+            if result.action == "auto" and result.category and result.split_pieces:
+                self._stability.forget(p.name)
+                await self.execute_split(p.name, result)
+            elif result.action == "auto" and result.category:
                 self._stability.forget(p.name)
                 ok, err_detail = await self.execute_move(
                     p.name,
@@ -593,6 +602,7 @@ class MovarrEngine:
         imdb_id: str = "",
         dest_rel_dir: str = "",
         item_id: str | None = None,
+        links: list[tuple[str, str]] | None = None,
     ) -> tuple[bool, str]:
         assert self.tr is not None and self.arr is not None and self.tmdb is not None
         cat = self.settings.get_category(category_id)
@@ -611,6 +621,10 @@ class MovarrEngine:
                 country=country or (locale or ""),
                 original_name=name,
             )
+
+        split = load_split((self.state.get_by_id(item_id) or {}).get("split")) if item_id else {}
+        split.pop("phase", None)
+        link_source = str(split.get("pack") or "") if links is not None else ""
 
         async with self._move_lock:
             # Pause seeding torrent before non-symlink move so open file handles are released (avoids Windows lock errors)
@@ -637,6 +651,8 @@ class MovarrEngine:
                     matched_title=matched_title,
                     year=year,
                     subtitle_exts=self.settings.subtitle_extensions,
+                    link_source=link_source,
+                    links=links,
                 )
             except Exception as exc:
                 msg = t("bot_move_failed_engine", self.settings.ui_language, name=name, cat_name=cat.name, error=exc)
@@ -686,6 +702,7 @@ class MovarrEngine:
                     imdb_id=imdb_id,
                     wrapped_folder=move_res.wrapped_folder,
                     leaf_name=move_res.leaf_name,
+                    split=split,
                 )
             else:
                 record_loose_file_meta(
@@ -726,7 +743,7 @@ class MovarrEngine:
                 matched_title=matched_title,
                 tmdb_id=tmdb_id,
                 imdb_id=imdb_id,
-                src_path=str(self.cfg.torrent_dir / name),
+                src_path=str(self.cfg.torrent_dir / (link_source or name)),
                 dst_path=str(final_dst_path),
             )
 
@@ -797,6 +814,252 @@ class MovarrEngine:
                         click_url=self.cfg.web_ui_public_url if self.cfg.web_ui_enabled else "",
                     )
             return True, t("bot_moved_detail", self.settings.ui_language, rel_dir=rel_dir, note_str=note_str)
+
+    async def execute_split(
+        self, name: str, result: Classification, item_id: str | None = None
+    ) -> tuple[bool, str]:
+        """Detach movies from a mixed pack into their own Inbox folders, then move every part.
+
+        Symlink mode leaves the pack untouched (still seeding) and links each part to its own destination.
+        """
+        use_links = self.cfg.move_backend == "symlink"
+        pieces = result.split_pieces
+        inbox = self.cfg.torrent_dir
+
+        # Reserve unique top-level names before touching any file
+        taken = {name.casefold()} | {p.name.casefold() for p in inbox.iterdir()}
+        names: list[str] = []
+        for piece, _ in pieces:
+            cand, idx = piece.inbox_name, 2
+            while cand.casefold() in taken:
+                cand, idx = f"{piece.inbox_name} ({idx})", idx + 1
+            taken.add(cand.casefold())
+            names.append(cand)
+
+        base = {"id": self.state.new_id(), "pack": name, "pieces": len(pieces) + 1}
+        if use_links:
+            base["links"] = True
+        records = [{**base, "kind": "rest", "path": ""}]
+        records += [{**base, "kind": p.kind, "path": p.path, "files": p.files} for p, _ in pieces]
+        results = [result, *(r for _, r in pieces)]
+
+        async with self._move_lock:
+            # Seeding ends here: the client must not look for files that are about to move
+            if self.downloader and self.downloader.enabled and not use_links:
+                try:
+                    if await self.downloader.pause_by_name(name):
+                        await asyncio.sleep(0.5)
+                    await self.downloader.remove_from_list(name)
+                except Exception as exc:
+                    log.warning("Pre-split downloader removal failed for %s: %s", name, exc)
+
+            # Written before any file moves so an interrupted split can be merged back on the next scan
+            ids: list[str] = []
+            for idx, (n, split, res) in enumerate(zip([name, *names], records, results)):
+                ids.append(
+                    self.state.set(
+                        n,
+                        item_id=item_id if idx == 0 else None,
+                        status="pending",
+                        suggested=res.category,
+                        locale=res.locale,
+                        matched_title=res.matched_title,
+                        tmdb_id=res.tmdb_id,
+                        imdb_id=res.imdb_id,
+                        reason=res.reason,
+                        split=dump_split({**split, "phase": "splitting"}),
+                    )
+                )
+            try:
+                for (piece, _), n in zip([] if use_links else pieces, names):
+                    if piece.kind == "folder":
+                        await move_within_inbox(self.cfg, f"{name}/{piece.path}", n)
+                    else:
+                        prefix = f"{name}/{piece.path}" if piece.path else name
+                        for fn in piece.files:
+                            await move_within_inbox(self.cfg, f"{prefix}/{fn}", f"{n}/{fn}")
+            except Exception as exc:
+                log.exception("Split failed for %s", name)
+                merged, detail = await self._merge_split_group(base["id"], f"Split failed: {exc}")
+                return False, f"Split failed: {exc}" + ("" if merged else f" ({detail})")
+            link_plans: list[Any] = [None] * len(ids)
+            if use_links:
+                link_plans = split_link_plans(inbox / name, records)
+            else:
+                for iid, split in zip(ids, records):
+                    self.state.update_by_id(iid, split=dump_split(split))
+
+        log.info("Split mixed pack %s into: %s", name, ", ".join(names))
+        failures: list[str] = []
+        for iid, n, res, links in zip(ids, [name, *names], results, link_plans):
+            ok, detail = await self.execute_move(
+                n,
+                str(res.category),
+                res.reason,
+                auto=True,
+                locale=res.locale,
+                matched_title=res.matched_title,
+                original_title=res.original_title,
+                year=res.year,
+                media_type=res.media_type,
+                country=res.country,
+                origin_country=res.origin_country,
+                original_language=res.original_language,
+                primary_genre=res.primary_genre,
+                tmdb_id=res.tmdb_id,
+                imdb_id=res.imdb_id,
+                dest_rel_dir=res.dest_rel_dir,
+                item_id=iid,
+                links=links,
+            )
+            if not ok and use_links:
+                # All parts share one Inbox folder, so a failed part sends the whole pack to Queue
+                await self._unlink_split_group(base["id"], "")
+                result.action = "ask"
+                result.reason = f"{result.reason} [split failed: {n}: {detail}]"
+                await self._prompt_manual(name, result)
+                return False, f"{n}: {detail}"
+            if not ok:
+                res.action = "ask"
+                res.reason = f"{res.reason} [move failed: {detail}]"
+                await self._prompt_manual(n, res)
+                failures.append(f"{n}: {detail}")
+        if failures:
+            return False, "; ".join(failures)
+        if use_links:
+            for iid, split in zip(ids, records):
+                self.state.update_by_id(iid, split=dump_split(split))
+        return True, f"Split `{name}` into {len(names) + 1} items"
+
+    def _split_group(self, group_id: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Return (record, split) pairs of one split pack, the TV part first."""
+        group = [(r, load_split(r.get("split"))) for r in self.state.list_split_items()]
+        return sorted((g for g in group if g[1].get("id") == group_id), key=lambda g: g[1].get("kind") != "rest")
+
+    async def _undo_split_group(self, rec: dict[str, Any]) -> tuple[bool, str]:
+        """Return every piece of a split pack to Inbox and rebuild the original folder."""
+        split = load_split(rec.get("split"))
+        group = self._split_group(str(split.get("id")))
+        inbox = self.cfg.torrent_dir
+
+        if split.get("links"):
+            if len(group) != split.get("pieces") or group[0][1].get("kind") != "rest":
+                return False, f"Cannot undo: some pieces of `{split.get('pack')}` are no longer tracked"
+            return await self._unlink_split_group(
+                str(split["id"]), "Reverted to Inbox (awaiting manual classification)"
+            )
+
+        # Validate everything first: nothing moves unless the whole pack can be rebuilt
+        if self.cfg.move_backend == "symlink":
+            return False, "Cannot undo a split pack in symlink mode"
+        if len(group) != split.get("pieces") or group[0][1].get("kind") != "rest":
+            return False, f"Cannot undo: some pieces of `{split.get('pack')}` are no longer tracked"
+        for r, _ in group:
+            in_inbox = (inbox / str(r["name"])).exists()
+            if r.get("status") == "moved":
+                if in_inbox:
+                    return False, f"Cannot undo: `{r['name']}` already exists in Inbox"
+                if not r.get("dst_path") or not Path(str(r["dst_path"])).is_dir():
+                    return False, f"Cannot undo: `{r['name']}` no longer exists at {r.get('dst_path')}"
+            elif not in_inbox:
+                return False, f"Cannot undo: `{r['name']}` is missing from Inbox"
+        rest = group[0][0]
+        rest_root = Path(str(rest["dst_path"])) if rest.get("status") == "moved" else inbox / str(rest["name"])
+        for _, s in group[1:]:
+            base = rest_root / str(s.get("path") or "")
+            targets = [base] if s.get("kind") == "folder" else [base / fn for fn in s.get("files") or []]
+            for target in targets:
+                if target.exists():
+                    return False, f"Cannot undo: {target} already exists"
+
+        for r, _ in group:
+            if r.get("status") == "moved":
+                ok, detail = await self._undo_single_item(r)
+                if not ok:
+                    return False, detail
+        async with self._move_lock:
+            for r, s in group:
+                self.state.update_by_id(str(r["id"]), split=dump_split({**s, "phase": "merging"}))
+            return await self._merge_split_group(
+                str(split["id"]), "Reverted to Inbox (awaiting manual classification)"
+            )
+
+    async def _unlink_split_group(self, group_id: str, reason: str) -> tuple[bool, str]:
+        """Symlink mode: drop the links of every part; the original pack never left Inbox."""
+        group = self._split_group(group_id)
+        if not group or group[0][1].get("kind") != "rest":
+            return False, "Split pack record is missing"
+        rest = group[0][0]
+        pack = str(rest["name"])
+        if not (self.cfg.torrent_dir / pack).exists():
+            return False, f"Cannot undo: original source `{pack}` is missing from Inbox"
+        generated = {MOVARR_META_FILENAME, ".DS_Store", "Thumbs.db", "desktop.ini", ".plexmatch"}
+        moved = [r for r, _ in group if r.get("status") == "moved" and os.path.lexists(str(r.get("dst_path") or ""))]
+        # Validate every part first so a real file never leaves the pack half undone
+        for r in moved:
+            for root, _, files in os.walk(str(r["dst_path"])):
+                for fn in files:
+                    fp = Path(root) / fn
+                    if not fp.is_symlink() and fn not in generated:
+                        return False, f"Refusing to delete real file inside symlink folder: {fp}"
+        for r in moved:
+            ok, detail = await self._undo_single_item(r)
+            if not ok:
+                return False, detail
+        for r, _ in group[1:]:
+            self.state.delete_by_id(str(r["id"]))
+        self.state.update_by_id(str(rest["id"]), status="pending", reason=reason, dst_path="", split="")
+        return True, f"Returned `{pack}` to Inbox as one item (pending manual classification)"
+
+    async def _merge_split_group(self, group_id: str, reason: str) -> tuple[bool, str]:
+        """Put pieces waiting in Inbox back into their pack. Safe to repeat; caller holds the move lock."""
+        group = self._split_group(group_id)
+        if not group or group[0][1].get("kind") != "rest":
+            return False, "Split pack record is missing"
+        rest = group[0][0]
+        pack = str(rest["name"])
+        inbox = self.cfg.torrent_dir
+        try:
+            for r, s in group[1:]:
+                name = str(r["name"])
+                src = inbox / name
+                if src.is_dir():
+                    for junk in (MOVARR_META_FILENAME, ".plexmatch"):
+                        (src / junk).unlink(missing_ok=True)
+                    parent = f"{pack}/{s['path']}" if s.get("path") else pack
+                    if s.get("kind") == "folder":
+                        await move_within_inbox(self.cfg, name, parent)
+                    else:
+                        # Files added after the split (e.g. downloaded subtitles) return as well
+                        for child in sorted(src.iterdir()):
+                            await move_within_inbox(self.cfg, f"{name}/{child.name}", f"{parent}/{child.name}")
+                        src.rmdir()
+                if r.get("message_id") and self.bot_hub:
+                    await self.bot_hub.discord.edit_prompt(
+                        int(r["message_id"]), t("bot_source_removed", self.settings.ui_language, name=name)
+                    )
+                self.state.delete_by_id(str(r["id"]))
+        except Exception as exc:
+            log.exception("Could not merge split pack %s", pack)
+            return False, f"Could not merge `{pack}`: {exc}"
+        self.state.update_by_id(str(rest["id"]), status="pending", reason=reason, split="")
+        return True, f"Returned `{pack}` to Inbox as one item (pending manual classification)"
+
+    async def _recover_split_groups(self) -> None:
+        """Merge packs whose split or undo was interrupted (e.g. by a restart)."""
+        interrupted = {
+            str(s["id"]): bool(s.get("links"))
+            for s in (load_split(r.get("split")) for r in self.state.list_split_items())
+            if s.get("phase")
+        }
+        for group_id, linked in interrupted.items():
+            reason = "Interrupted split was merged back"
+            if linked:
+                ok, detail = await self._unlink_split_group(group_id, reason)
+            else:
+                async with self._move_lock:
+                    ok, detail = await self._merge_split_group(group_id, reason)
+            log.log(logging.INFO if ok else logging.WARNING, "Split recovery: %s", detail)
 
     async def _prompt_manual(self, name: str, result: Classification) -> None:
         iid = self.state.set(
@@ -1126,7 +1389,7 @@ class MovarrEngine:
                     new_dst_path = (moved_folder / current_path.name) if in_wrapped_folder else moved_folder
                     if should_wrap_dir and target_parent_rel != Path(new_rel_dir):
                         series_dir = self.cfg.media_dir / target_parent_rel
-                        remove_folder_source(moved_folder, name)
+                        removed_src, _ = remove_folder_source(moved_folder, name)
                         record_folder_source(
                             series_dir,
                             source_name=name,
@@ -1140,6 +1403,7 @@ class MovarrEngine:
                             imdb_id=imdb_id,
                             wrapped_folder=True,
                             leaf_name=target_folder_name,
+                            split=load_split((removed_src or {}).get("split") or rec.get("split")),
                         )
                     else:
                         meta = read_meta(moved_folder)
@@ -1257,6 +1521,12 @@ class MovarrEngine:
             return True, f"Relocated `{name}` → `{new_rel_dir}`"
 
     async def undo_moved_item(self, rec: dict[str, Any]) -> tuple[bool, str]:
+        """Undo a completed move; pieces of a split mixed pack return together and are merged back."""
+        if load_split(rec.get("split")):
+            return await self._undo_split_group(rec)
+        return await self._undo_single_item(rec)
+
+    async def _undo_single_item(self, rec: dict[str, Any]) -> tuple[bool, str]:
         """Undo a completed move: restore item to INBOX_DIR (or remove symlinks) and return to pending manual status."""
         name = str(rec.get("name") or "").strip()
         dst_raw = str(rec.get("dst_path") or "").strip()
@@ -1272,7 +1542,9 @@ class MovarrEngine:
         except ValueError:
             return False, f"Item path is outside MEDIA_DIR: {current_path}"
 
-        inbox_target = self.cfg.torrent_dir / name
+        split = load_split(rec.get("split"))
+        # Linked parts of a split pack all point into the original pack folder
+        inbox_target = self.cfg.torrent_dir / (str(split["pack"]) if split.get("links") else name)
         parent_dir = current_path.parent
         is_file_entry = current_path.is_file() or current_path.is_symlink()
 
@@ -1578,7 +1850,13 @@ class MovarrEngine:
             inbox_path = self.cfg.torrent_dir / name
             if not inbox_path.exists():
                 return False, f"Source item no longer exists in {self.cfg.torrent_dir}"
-            res = await classify_item(inbox_path, self.cfg, self.settings, tmdb, gemini)
+            # An already split pack keeps its pieces; only untouched packs may be split here
+            res = await classify_item(
+                inbox_path, self.cfg, self.settings, tmdb, gemini, allow_split=not rec.get("split")
+            )
+            if res.action == "auto" and res.split_pieces:
+                ok, detail = await self.execute_split(name, res, item_id=rec_id)
+                return ok, f"Reclassified ({res.reason}) — {detail}"
             if res.action == "auto" and res.category:
                 self._stability.forget(name)
                 ok, detail = await self.execute_move(

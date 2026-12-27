@@ -292,6 +292,7 @@
     if (sData.general.tmdb_language === undefined) sData.general.tmdb_language = 'en-US';
     if (sData.general.imdb_auto_confidence === undefined) sData.general.imdb_auto_confidence = 0.8;
     if (sData.general.stable_scans_required === undefined) sData.general.stable_scans_required = 2;
+    if (sData.general.split_mixed_packs === undefined) sData.general.split_mixed_packs = false;
     if (sData.general.allow_unknown_token_fallback === undefined) sData.general.allow_unknown_token_fallback = true;
     if (!sData.general.title_parser) sData.general.title_parser = 'builtin';
     if (!Array.isArray(sData.general.title_parsers) || sData.general.title_parsers.length === 0) {

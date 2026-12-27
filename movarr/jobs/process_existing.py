@@ -24,6 +24,7 @@ MoveCallback = Callable[
     [str, str, str, bool, str | None, str, int | None],
     Awaitable[tuple[bool, str]],
 ]
+SplitCallback = Callable[[str, Classification], Awaitable[tuple[bool, str]]]
 PromptCallback = Callable[[str, Classification], Awaitable[None]]
 
 
@@ -39,12 +40,14 @@ class ProcessExistingInboxJob(BaseJob):
         state: StateStore,
         move_callback: MoveCallback | None = None,
         prompt_callback: PromptCallback | None = None,
+        split_callback: SplitCallback | None = None,
     ) -> None:
         self.cfg = cfg
         self.settings = settings
         self.state = state
         self._move_callback = move_callback
         self._prompt_callback = prompt_callback
+        self._split_callback = split_callback
         self._dry_run_cache = DryRunClassificationCache(ttl_sec=600.0)
 
     def dry_run_cache_status(self) -> dict[str, Any] | None:
@@ -110,7 +113,7 @@ class ProcessExistingInboxJob(BaseJob):
                     res = cached_res
                     cache_hits += 1
                 else:
-                    res = await classify_item(p, self.cfg, self.settings, tmdb, ai)
+                    res = await classify_item(p, self.cfg, self.settings, tmdb, ai, allow_split=True)
                     if dry_run:
                         self._dry_run_cache.put(cache_key, res)
                 ctx.log(
@@ -131,6 +134,13 @@ class ProcessExistingInboxJob(BaseJob):
                         cat = self.settings.get_category(res.category)
                         dst = f"{cat.folder}/{res.locale}/{p.name}" if (cat and res.locale) else (f"{cat.folder}/{p.name}" if cat else p.name)
                         moved_items.append({"src": p.name, "dst": dst, "reason": res.reason})
+                        for piece, p_res in res.split_pieces:
+                            p_cat = self.settings.get_category(p_res.category or "")
+                            moved_items.append({
+                                "src": f"{p.name}/{piece.main_video}",
+                                "dst": f"{p_cat.folder if p_cat else '-'}/{piece.inbox_name}",
+                                "reason": f"Split from mixed pack: {p_res.reason}",
+                            })
                         ctx.inc_metric("planned")
                     else:
                         skipped_items.append({"path": p.name, "case": res.case_label, "reason": f"Manual confirmation: {res.reason}"})
@@ -139,15 +149,18 @@ class ProcessExistingInboxJob(BaseJob):
                     continue
 
                 if res.action == "auto" and res.category and self._move_callback:
-                    ok, detail = await self._move_callback(
-                        p.name,
-                        res.category,
-                        res.reason,
-                        True,
-                        res.locale,
-                        res.matched_title,
-                        res.tmdb_id,
-                    )
+                    if res.split_pieces and self._split_callback:
+                        ok, detail = await self._split_callback(p.name, res)
+                    else:
+                        ok, detail = await self._move_callback(
+                            p.name,
+                            res.category,
+                            res.reason,
+                            True,
+                            res.locale,
+                            res.matched_title,
+                            res.tmdb_id,
+                        )
                     if ok:
                         cat = self.settings.get_category(res.category)
                         dst = f"{cat.folder}/{res.locale}/{p.name}" if (cat and res.locale) else (f"{cat.folder}/{p.name}" if cat else p.name)

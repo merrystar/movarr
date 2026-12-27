@@ -653,6 +653,7 @@ def default_settings_dict() -> dict[str, Any]:
             "scan_interval_sec": 60,
             "stable_scans_required": 2,
             "allow_unknown_token_fallback": True,
+            "split_mixed_packs": False,
             "title_parser": "builtin",
             "title_parsers": ["builtin"],
             "custom_title_parser": "",
@@ -1286,6 +1287,10 @@ class SettingsStore:
         return _clamp_int(
             self.data["general"].get("stable_scans_required"), STABLE_SCANS_DEFAULT, STABLE_SCANS_MIN, STABLE_SCANS_MAX
         )
+
+    @property
+    def split_mixed_packs(self) -> bool:
+        return bool(self.data["general"].get("split_mixed_packs", False))
 
     @property
     def allow_unknown_token_fallback(self) -> bool:

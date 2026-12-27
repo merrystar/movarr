@@ -118,6 +118,7 @@ export interface SettingsData {
     scan_interval_sec: number;
     stable_scans_required: number;
     allow_unknown_token_fallback: boolean;
+    split_mixed_packs: boolean;
     title_parser: string;
     title_parsers: string[];
     custom_title_parser: string;
@@ -187,6 +188,7 @@ export interface TrackedItem {
   can_edit_plexmatch?: boolean;
   has_custom_plexmatch?: boolean;
   can_restore_original_name?: boolean;
+  split_with?: string[];
   original_name?: string;
   can_delete_from_disk?: boolean;
 }

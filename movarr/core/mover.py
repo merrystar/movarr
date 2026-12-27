@@ -216,6 +216,7 @@ async def _move_paths(
     local_src: Path,
     local_dst_dir: Path,
     target_name: str | None = None,
+    links: list[tuple[str, str]] | None = None,
 ) -> None:
     """Low-level move/link dispatcher across ssh_windows, ssh_linux, local, and symlink backends."""
     dst_name = target_name or local_src.name
@@ -299,8 +300,26 @@ async def _move_paths(
         if local_dst.exists() or local_dst.is_symlink():
             raise FileExistsError(f"Destination already exists: {local_dst}")
 
+        def _link_selected(pairs: list[tuple[str, str]]) -> None:
+            # Part of a split pack: link only its own files, leaving nothing behind on failure
+            created: list[Path] = []
+            try:
+                for src_rel, dst_rel in pairs:
+                    dst_file = local_dst / dst_rel
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    _create_relative_symlink(local_src / src_rel, dst_file)
+                    created.append(dst_file)
+            except Exception:
+                for link in created:
+                    link.unlink(missing_ok=True)
+                for root, _, _ in os.walk(local_dst, topdown=False):
+                    os.rmdir(root)
+                raise
+
         def _do_symlink() -> None:
-            if local_src.is_dir():
+            if links is not None:
+                _link_selected(links)
+            elif local_src.is_dir():
                 for root, dirs, files in os.walk(local_src):
                     rel = Path(root).relative_to(local_src)
                     target_dir = local_dst / rel
@@ -351,8 +370,15 @@ async def move_item_detailed(
     matched_title: str = "",
     year: int | None = None,
     subtitle_exts: set[str] | frozenset[str] | None = None,
+    link_source: str = "",
+    links: list[tuple[str, str]] | None = None,
 ) -> MoveResult:
-    """Move a top-level file/folder from INBOX_DIR into MEDIA_DIR with optional folder rename/wrapping."""
+    """Move a top-level file/folder from INBOX_DIR into MEDIA_DIR with optional folder rename/wrapping.
+
+    With `links` (symlink mode only), link just those files of the Inbox folder `link_source` as item `name`.
+    """
+    if links is not None and cfg.move_backend != "symlink":
+        raise ValueError("links requires the symlink backend")
     if "/" in name or "\\" in name or name in (".", ".."):
         raise ValueError(f"Invalid item name: {name}")
 
@@ -376,7 +402,7 @@ async def move_item_detailed(
     if not rel_dir or ".." in Path(rel_dir).parts:
         raise ValueError(f"Invalid relative target folder under MEDIA_DIR: {cat.folder!r}")
 
-    local_src = cfg.torrent_dir / name
+    local_src = cfg.torrent_dir / (link_source or name)
     if not local_src.exists():
         raise FileNotFoundError(f"Source not found: {local_src}")
     is_file = local_src.is_file()
@@ -466,7 +492,7 @@ async def move_item_detailed(
                 series_abs_dir, name, auto_number=auto_number_duplicates
             )
         r_src, r_dir, r_dst = _remote_paths(name, wrapped_rel_dir, final_leaf_name)
-        await _move_paths(cfg, r_src, r_dir, r_dst, local_src, series_abs_dir, target_name=final_leaf_name)
+        await _move_paths(cfg, r_src, r_dir, r_dst, local_src, series_abs_dir, target_name=final_leaf_name, links=links)
         invalidate_meta_cache()
         return MoveResult(
             rel_dir=rel_dir,
@@ -483,7 +509,7 @@ async def move_item_detailed(
             base_dst_dir, clean_folder_name, auto_number=auto_number_duplicates
         )
         r_src, r_dir, r_dst = _remote_paths(name, rel_dir, final_folder_name)
-        await _move_paths(cfg, r_src, r_dir, r_dst, local_src, base_dst_dir, target_name=final_folder_name)
+        await _move_paths(cfg, r_src, r_dir, r_dst, local_src, base_dst_dir, target_name=final_folder_name, links=links)
         invalidate_meta_cache()
         return MoveResult(
             rel_dir=rel_dir,
@@ -497,7 +523,7 @@ async def move_item_detailed(
     if (not is_file) and ((base_dst_dir / name).exists() or (base_dst_dir / name).is_symlink()):
         final_name = _pick_unique_folder_name(base_dst_dir, name, auto_number=auto_number_duplicates)
     r_src, r_dir, r_dst = _remote_paths(name, rel_dir, final_name)
-    await _move_paths(cfg, r_src, r_dir, r_dst, local_src, base_dst_dir, target_name=final_name)
+    await _move_paths(cfg, r_src, r_dir, r_dst, local_src, base_dst_dir, target_name=final_name, links=links)
 
     moved_sidecars = []
     if is_file and subtitle_exts:
@@ -645,6 +671,29 @@ async def move_media_to_inbox(
         target_name=dst_name,
     )
     invalidate_meta_cache()
+
+
+async def move_within_inbox(cfg: Config, src_rel: str, dst_rel: str) -> None:
+    """Move a file or folder between two relative paths inside INBOX_DIR (split / merge mixed packs)."""
+    for rel in (src_rel, dst_rel):
+        parts = Path(rel).parts
+        if not parts or Path(rel).is_absolute() or ".." in parts:
+            raise ValueError(f"Invalid Inbox path: {rel!r}")
+    if cfg.move_backend == "symlink":
+        raise ValueError("Inbox items cannot be rearranged in symlink mode")
+    sep = "\\" if cfg.move_backend == "ssh_windows" else "/"
+    root = cfg.remote_torrent_root.rstrip("\\/")
+    dst = cfg.torrent_dir / dst_rel
+    remote_dst = root + sep + dst_rel.replace("/", sep)
+    await _move_paths(
+        cfg,
+        root + sep + src_rel.replace("/", sep),
+        remote_dst.rsplit(sep, 1)[0],
+        remote_dst,
+        cfg.torrent_dir / src_rel,
+        dst.parent,
+        target_name=dst.name,
+    )
 
 
 def is_effectively_empty_dir(path: Path) -> bool:

@@ -19,6 +19,7 @@ from ..core.media_meta import (
     record_loose_file_meta,
     resolve_meta_country,
 )
+from ..core.mixed_pack import dump_split, load_split
 from ..core.mover import _create_relative_symlink
 from ..core.state import StateStore
 from .base import BaseJob, JobRunContext, build_result_groups, make_result_group
@@ -267,6 +268,7 @@ class SyncRepairJob(BaseJob):
                             source_name=name,
                             is_file=False,
                             move_backend=self.cfg.move_backend,
+                            split=load_split(rec.get("split")),
                             title=str(rec.get("matched_title") or ""),
                             tmdb_id=rec.get("tmdb_id"),
                             incomplete=True,
@@ -399,6 +401,7 @@ class SyncRepairJob(BaseJob):
                     or existing_rec.get("status") != "moved"
                     or existing_rec.get("dst_path") != str(expected_dst)
                     or existing_rec.get("category") != rel_parent
+                    or bool(src.get("split") and not existing_rec.get("split"))
                 )
                 if full_sync or needs_sync:
                     _, resolved_country = resolve_meta_country(
@@ -418,6 +421,7 @@ class SyncRepairJob(BaseJob):
                             imdb_id=str(meta.get("imdb_id") or ""),
                             src_path=str(inbox_dir / src_name),
                             dst_path=str(expected_dst),
+                            split=dump_split(load_split(src.get("split"))) or (existing_rec or {}).get("split") or "",
                         )
                     synced_records += 1
                     ctx.inc_metric("synced_records")

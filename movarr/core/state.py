@@ -54,6 +54,7 @@ class StateStore:
                     message_id INTEGER,
                     src_path TEXT DEFAULT '',
                     dst_path TEXT DEFAULT '',
+                    split TEXT DEFAULT '',
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )
@@ -68,6 +69,8 @@ class StateStore:
             }
             if "imdb_id" not in existing_cols:
                 conn.execute("ALTER TABLE items ADD COLUMN imdb_id TEXT DEFAULT ''")
+            if "split" not in existing_cols:
+                conn.execute("ALTER TABLE items ADD COLUMN split TEXT DEFAULT ''")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS job_runs (
@@ -229,6 +232,7 @@ class StateStore:
             "message_id": existing.get("message_id"),
             "src_path": existing.get("src_path", ""),
             "dst_path": existing.get("dst_path", ""),
+            "split": existing.get("split") or "",
             "created_at": existing.get("created_at", now),
             "updated_at": now,
         }
@@ -240,8 +244,8 @@ class StateStore:
                 """
                 INSERT INTO items(
                     id, name, status, category, suggested, locale, matched_title,
-                    tmdb_id, imdb_id, reason, message_id, src_path, dst_path, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tmdb_id, imdb_id, reason, message_id, src_path, dst_path, split, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     status=excluded.status,
@@ -255,6 +259,7 @@ class StateStore:
                     message_id=excluded.message_id,
                     src_path=excluded.src_path,
                     dst_path=excluded.dst_path,
+                    split=excluded.split,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -271,6 +276,7 @@ class StateStore:
                     merged["message_id"],
                     merged["src_path"],
                     merged["dst_path"],
+                    merged["split"],
                     merged["created_at"],
                     merged["updated_at"],
                 ),
@@ -289,6 +295,11 @@ class StateStore:
                     "SELECT * FROM items ORDER BY updated_at DESC, LOWER(name) ASC"
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def list_split_items(self) -> list[dict[str, Any]]:
+        """Return every item that belongs to a split mixed pack."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM items WHERE split != '' ORDER BY rowid")]
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {

@@ -540,7 +540,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
             p_unmatched.mkdir(parents=True)
             (p_unmatched / "mystery.mkv").write_bytes(b"v")
 
-            async def _fake_classify(path, c, s, tmdb, ai):
+            async def _fake_classify(path, c, s, tmdb, ai, **kw):
                 if "Forrest Gump" in path.name:
                     return Classification(
                         "auto",
@@ -798,7 +798,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
 
             classified_paths: list[str] = []
 
-            async def _fake_classify(path, c, s, tmdb, ai):
+            async def _fake_classify(path, c, s, tmdb, ai, **kw):
                 classified_paths.append(str(path))
                 return Classification(
                     "auto",
@@ -896,7 +896,7 @@ class TestDownloadersAndJobs(unittest.TestCase):
             moved_calls: list[str] = []
             prompted_calls: list[tuple[str, str]] = []
 
-            async def _fake_classify(path, c, s, tmdb, ai):
+            async def _fake_classify(path, c, s, tmdb, ai, **kw):
                 return Classification(
                     "auto",
                     "Case 1",

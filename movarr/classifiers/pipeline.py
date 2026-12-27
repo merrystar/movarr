@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import Config, SettingsStore, matches_ignore_pattern
+from ..core.mixed_pack import MixedPackPlan, MoviePiece, plan_mixed_pack
 from ..core.parser import (
     count_video_files,
     render_destination_path_with_missing,
@@ -101,6 +102,8 @@ class Classification:
     tmdb_id: int | None = None
     imdb_id: str = ""
     dest_rel_dir: str = ""
+    # Movies to detach before moving (set only when a mixed pack should be split)
+    split_pieces: list[tuple[MoviePiece, "Classification"]] = field(default_factory=list)
 
 
 async def classify_item(
@@ -109,9 +112,67 @@ async def classify_item(
     settings: SettingsStore,
     tmdb: BaseMetadataProvider,
     gemini: BaseDecisionProvider | AIDecisionRouter | None = None,
+    *,
+    allow_split: bool = False,
+) -> Classification:
+    """Classify an item; with allow_split, also plan the split of folders mixing TV episodes and movies."""
+    plan = _plan_mixed_pack(path, cfg, settings) if path.is_dir() else None
+    if plan is None:
+        return await _classify_single(path, cfg, settings, tmdb, gemini)
+
+    # The TV part is classified without the movies so a movie's year or title never leaks into the TV search
+    res = await _classify_single(path, cfg, settings, tmdb, gemini, exclude=plan.excluded_videos)
+    if not (allow_split and settings.split_mixed_packs and tmdb.enabled) or res.action != "auto":
+        return res
+
+    detached: list[tuple[MoviePiece, Classification]] = []
+    for piece in plan.pieces:
+        # Metadata only (no AI): an uncertain movie sends the whole pack to Queue instead
+        p_res = await _classify_single(path / piece.main_video, cfg, settings, tmdb, None, force_movie=True)
+        if p_res.action != "auto" or p_res.media_type != "movie" or res.media_type == "movie":
+            res.action = "ask"
+            res.reason = f"{res.reason} [mixed pack: could not confirm movie {piece.main_video}: {p_res.reason}]"
+            return res
+        if p_res.category != res.category:
+            detached.append((piece, p_res))
+    res.split_pieces = detached
+    return res
+
+
+def _plan_mixed_pack(path: Path, cfg: Config, settings: SettingsStore) -> MixedPackPlan | None:
+    """Plan a mixed-pack split, leaving ignored and adult-flagged folders to the regular pipeline."""
+    if path.name.startswith(".") or matches_ignore_pattern(path.name, cfg.ignore_names):
+        return None
+    exts = settings.video_extensions
+    plan = plan_mixed_pack(path, exts)
+    if plan is None or not settings.adult_guard_enabled:
+        return plan
+    parsers = list(settings.title_parsers)
+    if parsers == ["builtin"] and cfg.title_parser != "builtin":
+        parsers = [cfg.title_parser]
+    tp = resolve_title_parser(
+        parsers[0] if parsers else "builtin",
+        settings.custom_title_parser or cfg.custom_title_parser,
+        adult_keywords=settings.adult_keywords,
+    )
+    names = [path.name, *(Path(v).name for v in plan.excluded_videos)]
+    return None if any(tp.parse(n, exts).adult_suspect for n in names) else plan
+
+
+async def _classify_single(
+    path: Path,
+    cfg: Config,
+    settings: SettingsStore,
+    tmdb: BaseMetadataProvider,
+    gemini: BaseDecisionProvider | AIDecisionRouter | None = None,
+    *,
+    exclude: frozenset[str] = frozenset(),
+    force_movie: bool = False,
 ) -> Classification:
     """Run the 3-stage classification pipeline with a shared exit guard for missing path tokens."""
-    res = await _classify_item_core(path, cfg, settings, tmdb, gemini)
+    res = await _classify_item_core(
+        path, cfg, settings, tmdb, gemini, exclude=exclude, force_movie=force_movie
+    )
     cat = settings.get_category(res.category) if res.category else None
     if cat:
         eff_lang = cat.effective_tmdb_language(cfg.tmdb_language)
@@ -148,6 +209,9 @@ async def _classify_item_core(
     settings: SettingsStore,
     tmdb: BaseMetadataProvider,
     gemini: BaseDecisionProvider | AIDecisionRouter | None = None,
+    *,
+    exclude: frozenset[str] = frozenset(),
+    force_movie: bool = False,
 ) -> Classification:
     name = path.name
     video_exts = settings.video_extensions
@@ -156,7 +220,7 @@ async def _classify_item_core(
     if name.startswith(".") or matches_ignore_pattern(name, cfg.ignore_names):
         return Classification("skip", "Case 1 (Excluded)", reason="Hidden or ignored name")
 
-    video_count = count_video_files(path, video_exts)
+    video_count = count_video_files(path, video_exts, exclude=exclude)
     if video_count == 0:
         return Classification("skip", "Case 1 (Excluded)", reason="No video files found")
 
@@ -168,7 +232,7 @@ async def _classify_item_core(
     tp = resolve_title_parser(primary_tp_id, tp_custom, adult_keywords=settings.adult_keywords)
 
     # For directory items, inspect up to 5 largest non-bonus inner video files to enrich hints & privacy checks
-    inner_files = collect_representative_video_names(path, video_exts) if path.is_dir() else []
+    inner_files = collect_representative_video_names(path, video_exts, exclude=exclude) if path.is_dir() else []
     inner_hint_suffix = f" | inner file: {inner_files[0]}" if inner_files else ""
 
     adult_cat_id = settings.adult_target_category
@@ -213,12 +277,14 @@ async def _classify_item_core(
             tmdb_hint=f"adult keyword suspected{inner_hint_suffix}",
         )
 
-    main_video_count = count_main_video_files(path, video_exts) if (path.is_dir() and video_count > 1) else video_count
+    main_video_count = count_main_video_files(path, video_exts, exclude=exclude) if (path.is_dir() and video_count > 1) else video_count
     split_movie = is_split_movie_files(inner_files) and not tp.parse(name, video_exts).is_tv
     effective_single_movie = (main_video_count == 1) or split_movie
     titles, year, tv_hint = _extract_parser_hints(
         tp, name, video_exts, main_video_count, inner_files, is_split_movie=split_movie
     )
+    # Callers that already know the file is a movie override TV-looking names such as '극장판 2기'
+    tv_hint = tv_hint and not force_movie
 
     tv_cat = settings.find_by_media_type("tv")
     movie_cat = settings.find_by_media_type("movie")
@@ -267,7 +333,7 @@ async def _classify_item_core(
                 fb_tp, name, video_exts, video_count, inner_files, is_split_movie=split_movie
             )
             if fb_titles:
-                parsed_chain.append((fallback_pid, fb_titles, fb_year, fb_tv_hint))
+                parsed_chain.append((fallback_pid, fb_titles, fb_year, fb_tv_hint and not force_movie))
         except Exception as exc:
             log.warning("[classifier] Fallback title parser '%s' failed: %s", fallback_pid, exc)
 

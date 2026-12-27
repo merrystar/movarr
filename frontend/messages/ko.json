@@ -221,6 +221,8 @@
   "general_public_url_desc": "알림 클릭 링크와 ntfy 액션 버튼에서 사용하는 Movarr 접속 주소입니다. 휴대폰에서도 열 수 있는 LAN IP나 도메인을 입력하세요.",
   "general_unknown_fallback": "빠진 경로 토큰에 Unknown / Other 대체값 허용",
   "general_unknown_fallback_desc": "켜면 대상 경로 토큰이 비어 있을 때 Other(국가)나 Unknown(연도, 장르, 언어)으로 채워 폴더 깊이를 유지합니다. 끄면 토큰이 빠진 항목은 대기열로 보내 직접 확인합니다.",
+  "general_split_mixed": "영화와 TV가 섞인 묶음 나누기",
+  "general_split_mixed_desc": "한 폴더에 TV 화와 영화가 함께 있고 카테고리가 서로 다르면 영화를 따로 옮깁니다. 일반 이동과 마찬가지로 symlink 모드에서는 시딩이 유지되고, 다른 모드에서는 끝납니다. 영화인지 확실하지 않으면 폴더 전체를 대기열로 보냅니다.",
   "plex_tv_sync_title": "Plex TV 라이브러리 위치 동기화",
   "plex_tv_sync_warn": "주의: 동기화하면 선택한 Plex TV 라이브러리에 설정된 기존 폴더 위치가 모두 Movarr가 만든 하위 폴더로 바뀝니다.",
   "plex_no_mappings": "설정된 Plex TV 라이브러리 매핑이 없습니다.",
@@ -821,6 +823,7 @@
   "queue_tip_undo": "이 항목을 Inbox로 되돌리고 수동 분류 대기 상태로 전환합니다",
   "queue_undo_title": "이동 되돌리기",
   "queue_undo_desc": "\"{name}\"을(를) Inbox로 되돌리고 수동 분류 대기 상태로 전환할까요?",
+  "queue_undo_split_desc": "같은 폴더에서 나뉜 다음 항목도 함께 되돌려 원래 폴더로 합칩니다:",
 
   "placeholder_category": "카테고리",
   "placeholder_plex_library": "Plex 라이브러리",

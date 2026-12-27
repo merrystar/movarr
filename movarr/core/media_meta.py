@@ -338,6 +338,7 @@ def record_folder_source(
     incomplete: bool = False,
     wrapped_folder: bool = False,
     leaf_name: str = "",
+    split: dict[str, Any] | None = None,
 ) -> bool:
     """Create or update <folder>/.movarr.json with full token metadata and source entry."""
     existing = read_meta(folder) or {}
@@ -364,6 +365,9 @@ def record_folder_source(
     clean_sidecars = [str(x).strip() for x in (effective_sidecars or []) if str(x).strip()]
     if clean_sidecars:
         entry["sidecars"] = clean_sidecars
+    effective_split = split or prev_entry.get("split")
+    if effective_split:
+        entry["split"] = effective_split
     sources.append(entry)
 
     payload: dict[str, Any] = {

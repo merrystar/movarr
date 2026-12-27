@@ -99,6 +99,7 @@ from ..core.media_meta import (
     resolve_title_folder_path,
     set_plexmatch_episodes,
 )
+from ..core.mixed_pack import load_split
 from ..core.mover import is_effectively_empty_dir
 from ..core.plexmatch import (
     MANAGED_EPISODES_START,
@@ -1218,6 +1219,11 @@ def create_fastapi_app(
             except OSError:
                 torrent_names = set()
 
+            split_members: dict[str, list[tuple[str, str]]] = {}
+            for r in state.list_split_items():
+                gid = str(load_split(r.get("split")).get("id") or "")
+                split_members.setdefault(gid, []).append((str(r["id"]), str(r["name"])))
+
             out: list[dict[str, Any]] = []
             for rec in rows:
                 real_name = str(rec.get("name") or rec["id"])
@@ -1308,9 +1314,11 @@ def create_fastapi_app(
                         )
                         if needs_reorganize:
                             reorg_cat_id = owner_cat.id
+                split_id = str(load_split(rec.get("split")).get("id") or "")
                 out.append({
                     "id": rec["id"],
                     "name": real_name,
+                    "split_with": [n for i, n in (split_members.get(split_id, []) if split_id else []) if i != rec["id"]],
                     "status": st,
                     "category": rec.get("category") or "",
                     "suggested_id": suggested_cat.id if suggested_cat else "",
@@ -1670,6 +1678,7 @@ def create_fastapi_app(
 
         settings.reload_if_changed()
         seen: set[str] = set()
+        merged_ids: set[str] = set()
         results: list[dict[str, Any]] = []
         succeeded = 0
         failed = 0
@@ -1679,6 +1688,10 @@ def create_fastapi_app(
             if not iid or iid in seen:
                 continue
             seen.add(iid)
+            if iid in merged_ids:
+                succeeded += 1
+                results.append({"id": iid, "ok": True, "detail": "Returned with its split pack"})
+                continue
 
             # Case 1: Delete history/queue records from SQLite (clean .movarr.json only for moved items; close pending Discord prompts)
             if act == "delete_records":
@@ -1709,7 +1722,14 @@ def create_fastapi_app(
                 ok, detail = await item_action_handler(iid, "reclassify", "")
             # Case 5: Undo moved items back to Inbox as pending
             elif act == "undo":
+                split_id = load_split((state.get_by_id(iid) or {}).get("split")).get("id")
+                members = [
+                    str(r["id"]) for r in state.list_split_items() if split_id and load_split(r["split"]).get("id") == split_id
+                ]
                 ok, detail = await item_action_handler(iid, "undo", "")
+                if ok:
+                    # Pieces of a split pack return together, so later selections are already done
+                    merged_ids.update(members)
             # Case 6: Rename moved folders back to their recorded original release names
             elif act == "restore_original_name":
                 ok, detail = await item_action_handler(iid, "restore_original_name", "")

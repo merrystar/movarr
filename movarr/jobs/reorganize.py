@@ -21,6 +21,7 @@ from ..core.media_meta import (
     resolve_meta_country,
     resolve_moved_item_category,
 )
+from ..core.mixed_pack import load_split
 from ..core.mover import (
     dir_has_only_plexmatch_and_junk,
     is_effectively_empty_dir,
@@ -514,6 +515,7 @@ class ReorganizeMediaJob(BaseJob):
                                 imdb_id=res.imdb_id,
                                 wrapped_folder=is_wrapped_dir,
                                 leaf_name=target_leaf_name if is_wrapped_dir else "",
+                                split=load_split((db_row or {}).get("split")),
                             )
                     else:
                         # Unwrapped loose file relocated to another bucket: migrate bucket-level .movarr.json['files']
