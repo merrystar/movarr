@@ -90,6 +90,8 @@
   "history_filter_unmatched_meta": "미매칭",
   "history_filter_duplicate_id": "중복 ID",
   "badge_unmatched_meta": "미매칭",
+  "badge_split_pack": "묶음에서 나뉨",
+  "badge_split_pack_tip": "같은 폴더에서 나뉜 항목: {others}",
   "logs_autoscroll": "자동 스크롤",
   "logs_level_all": "모든 레벨",
   "setup_country_placeholder": "국가를 선택하세요...",

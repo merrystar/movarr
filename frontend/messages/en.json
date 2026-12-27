@@ -90,6 +90,8 @@
   "history_filter_unmatched_meta": "Not Matched",
   "history_filter_duplicate_id": "Duplicate ID",
   "badge_unmatched_meta": "Not Matched",
+  "badge_split_pack": "Split from Pack",
+  "badge_split_pack_tip": "Came from the same folder as: {others}",
   "logs_autoscroll": "Auto-scroll",
   "logs_level_all": "All Levels",
   "setup_country_placeholder": "Select your country...",

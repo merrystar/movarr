@@ -55,6 +55,7 @@ class StateStore:
                     src_path TEXT DEFAULT '',
                     dst_path TEXT DEFAULT '',
                     split TEXT DEFAULT '',
+                    move_backend TEXT DEFAULT '',
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )
@@ -71,6 +72,8 @@ class StateStore:
                 conn.execute("ALTER TABLE items ADD COLUMN imdb_id TEXT DEFAULT ''")
             if "split" not in existing_cols:
                 conn.execute("ALTER TABLE items ADD COLUMN split TEXT DEFAULT ''")
+            if "move_backend" not in existing_cols:
+                conn.execute("ALTER TABLE items ADD COLUMN move_backend TEXT DEFAULT ''")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS job_runs (
@@ -233,6 +236,7 @@ class StateStore:
             "src_path": existing.get("src_path", ""),
             "dst_path": existing.get("dst_path", ""),
             "split": existing.get("split") or "",
+            "move_backend": existing.get("move_backend") or "",
             "created_at": existing.get("created_at", now),
             "updated_at": now,
         }
@@ -244,8 +248,8 @@ class StateStore:
                 """
                 INSERT INTO items(
                     id, name, status, category, suggested, locale, matched_title,
-                    tmdb_id, imdb_id, reason, message_id, src_path, dst_path, split, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tmdb_id, imdb_id, reason, message_id, src_path, dst_path, split, move_backend, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     status=excluded.status,
@@ -260,6 +264,7 @@ class StateStore:
                     src_path=excluded.src_path,
                     dst_path=excluded.dst_path,
                     split=excluded.split,
+                    move_backend=excluded.move_backend,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -277,6 +282,7 @@ class StateStore:
                     merged["src_path"],
                     merged["dst_path"],
                     merged["split"],
+                    merged["move_backend"],
                     merged["created_at"],
                     merged["updated_at"],
                 ),
@@ -295,6 +301,11 @@ class StateStore:
                     "SELECT * FROM items ORDER BY updated_at DESC, LOWER(name) ASC"
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def remember_move_backend(self, iid: str, move_backend: str) -> None:
+        """Backfill how an item was moved without touching updated_at (keeps History order)."""
+        with self._connect() as conn:
+            conn.execute("UPDATE items SET move_backend = ? WHERE id = ?", (move_backend, iid))
 
     def list_split_items(self) -> list[dict[str, Any]]:
         """Return every item that belongs to a split mixed pack."""

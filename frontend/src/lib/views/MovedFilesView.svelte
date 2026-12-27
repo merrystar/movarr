@@ -1306,6 +1306,14 @@
                   {#if it.unmatched_meta}
                     <Chip variant="neutral" class="whitespace-nowrap">{m.badge_unmatched_meta()}</Chip>
                   {/if}
+                  {#if it.split_with?.length}
+                    <span
+                      class="cursor-help"
+                      data-tooltip={m.badge_split_pack_tip({ others: it.split_with.slice(0, 3).join(', ') + (it.split_with.length > 3 ? ` (+${it.split_with.length - 3})` : '') })}
+                    >
+                      <Chip variant="neutral" class="whitespace-nowrap">{m.badge_split_pack()}</Chip>
+                    </span>
+                  {/if}
                   {#if it.has_custom_plexmatch}
                     <Chip variant="accent" class="whitespace-nowrap">{m.badge_custom_plexmatch()}</Chip>
                   {/if}

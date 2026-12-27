@@ -388,6 +388,19 @@ class MovarrEngine:
                 log.debug("Download watcher cycle error: %s", exc)
                 await asyncio.sleep(10)
 
+    def _is_linked_item(self, rec: dict[str, Any], dst_path: Path) -> bool:
+        """Return True when a moved item is still linked in MEDIA_DIR while its original stays in Inbox."""
+        backend = str(rec.get("move_backend") or "")
+        # Case 1: Recorded when moved -> only check that the destination still exists
+        if backend:
+            return backend == "symlink" and os.path.lexists(dst_path)
+        # Case 2: Older record -> inspect the disk once and remember a positive result
+        if not self._is_symlink_kept(dst_path):
+            return False
+        if not self.cfg.dry_run:
+            self.state.remember_move_backend(str(rec["id"]), "symlink")
+        return True
+
     def _is_symlink_kept(self, dst_path: Path) -> bool:
         """Return True when dst_path itself is or contains symlinks (active symlink seeding)."""
         if dst_path.is_symlink():
@@ -453,7 +466,7 @@ class MovarrEngine:
                 elif rec_status == "moved":
                     dst_raw = str(rec.get("dst_path") or "").strip()
                     dst_path = Path(dst_raw) if dst_raw else None
-                    if dst_path is not None and self._is_symlink_kept(dst_path):
+                    if dst_path is not None and self._is_linked_item(rec, dst_path):
                         continue
                     dst_exists = bool(dst_path is not None and (dst_path.exists() or dst_path.is_symlink()))
                     if dst_exists:
@@ -745,6 +758,7 @@ class MovarrEngine:
                 imdb_id=imdb_id,
                 src_path=str(self.cfg.torrent_dir / (link_source or name)),
                 dst_path=str(final_dst_path),
+                move_backend=self.cfg.move_backend,
             )
 
             notes: list[str] = []

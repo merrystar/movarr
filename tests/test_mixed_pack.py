@@ -410,6 +410,27 @@ class TestMixedPackSplit(unittest.TestCase):
                 left = [(r["name"], r["status"], r["split"]) for r in state.list_items()]
                 self.assertEqual(left, [(PACK, "pending", "")])
 
+    def test_rescan_uses_recorded_move_backend(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, _, state, engine = self._setup(tmp)
+            cfg.move_backend = "symlink"
+            asyncio.run(engine.scan_once())
+            pack = state.get(PACK)
+            self.assertEqual(pack["move_backend"], "symlink")
+            # Case 1: recorded items never have their folder searched
+            with patch.object(engine, "_is_symlink_kept", side_effect=AssertionError("disk searched")):
+                asyncio.run(engine.scan_once())
+            # Case 2: records from before the column are checked once, keeping their History position
+            state.remember_move_backend(pack["id"], "")
+            asyncio.run(engine.scan_once())
+            self.assertEqual(state.get(PACK), pack)
+            # Case 3: an item moved for real that shows up again is still a duplicate
+            state.remember_move_backend(pack["id"], "local")
+            asyncio.run(engine.scan_once())
+            self.assertEqual(state.get(PACK)["status"], "pending")
+
     def test_symlink_failed_or_interrupted_split_leaves_no_links(self) -> None:
         import movarr.core.mover as mover
 
