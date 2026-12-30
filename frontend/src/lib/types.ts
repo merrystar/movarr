@@ -186,6 +186,8 @@ export interface TrackedItem {
   incomplete_meta?: boolean;
   unmatched_meta?: boolean;
   can_edit_plexmatch?: boolean;
+  can_view_contents?: boolean;
+  is_dir?: boolean;
   has_custom_plexmatch?: boolean;
   can_restore_original_name?: boolean;
   split_with?: string[];

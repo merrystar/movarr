@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleHelp, MoreVertical } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, File, FolderOpen, MoreVertical } from 'lucide-svelte';
   import Button from '../components/Button.svelte';
   import Chip from '../components/Chip.svelte';
   import DownloadsPanel from '../components/DownloadsPanel.svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
+  import ItemFilesModal from '../components/ItemFilesModal.svelte';
   import Modal from '../components/Modal.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
-  import { listRows, treeRows } from '../fileTree';
   import { matchesSearchQuery, parseSearchQuery } from '../searchQuery';
   import * as m from '../../paraglide/messages';
   import type { CategoryRule, SelectOption, TrackedItem } from '../types';
@@ -229,338 +229,7 @@
     return idx >= 0 ? raw.slice(idx + 1) : raw;
   }
 
-  interface PlexmatchEntry {
-    rel_path: string;
-    dir_group: string;
-    auto_hint: string;
-    manual_hint: string;
-    effective_hint: string;
-    source: 'auto' | 'manual' | 'unmapped' | 'ignored';
-    ignored: boolean;
-    is_sample?: boolean;
-    plex_ignored_dir?: string;
-    bridge_rel_path?: string;
-    bridged?: boolean;
-  }
-  interface PlexmatchModalData {
-    item_id: string;
-    target_dir: string;
-    plexmatch_path: string;
-    plexmatch_exists: boolean;
-    plexignore_exists: boolean;
-    title: string;
-    tmdb_id: number | null;
-    imdb_id: string;
-    include_episodes: boolean;
-    custom_lines: string[];
-    ignored_files: string[];
-    plexignore_custom_lines: string[];
-    plexignore_preview: string;
-    entries: PlexmatchEntry[];
-    preview: string;
-  }
-
-  let plexmatchModalItem = $state<TrackedItem | null>(null);
-  let plexmatchData = $state<PlexmatchModalData | null>(null);
-  let plexmatchDraft = $state<Record<string, string>>({});
-  let plexmatchIgnored = $state<Record<string, boolean>>({});
-  let plexmatchIncludeEpisodes = $state(true);
-  let plexmatchLoading = $state(false);
-  let plexmatchSaving = $state(false);
-  let plexmatchBatchFolder = $state('__all__');
-  let plexmatchBatchStart = $state('');
-  let plexmatchShowPreview = $state(true);
-  let plexmatchTreeView = $state(false);
-  let plexmatchCollapsedDirs = $state<Record<string, boolean>>({});
-  let plexignoreShowPreview = $state(false);
-  let confirmDiscardPlexmatch = $state(false);
-
-  const plexmatchIsDirty = $derived.by(() => {
-    if (!plexmatchData) return false;
-    if (plexmatchIncludeEpisodes !== Boolean(plexmatchData.include_episodes)) return true;
-    for (const e of plexmatchData.entries) {
-      const curIgn = Boolean(plexmatchIgnored[e.rel_path]);
-      if (curIgn !== Boolean(e.ignored)) return true;
-      if (curIgn) continue;
-      const cur = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
-      const orig = (e.effective_hint ?? '').trim().toUpperCase();
-      if (cur !== orig) return true;
-    }
-    return false;
-  });
-
-  function requestClosePlexmatchModal() {
-    if (plexmatchSaving) return;
-    if (plexmatchIsDirty) {
-      confirmDiscardPlexmatch = true;
-    } else {
-      plexmatchModalItem = null;
-    }
-  }
-
-  const livePlexmatchPreview = $derived.by(() => {
-    if (!plexmatchData) return '';
-    const lines: string[] = [`title: ${plexmatchData.title}`];
-    if (plexmatchData.tmdb_id) lines.push(`tmdbid: ${plexmatchData.tmdb_id}`);
-    if (plexmatchData.imdb_id) lines.push(`imdbid: ${plexmatchData.imdb_id}`);
-
-    if (plexmatchIncludeEpisodes) {
-      const epLines: string[] = [];
-      for (const e of plexmatchData.entries) {
-        if (plexmatchIgnored[e.rel_path]) continue;
-        const val = (plexmatchDraft[e.rel_path] ?? '').trim().toUpperCase();
-        if (val) epLines.push(`ep: ${val}: ${e.bridge_rel_path || e.rel_path}`);
-      }
-      if (epLines.length > 0) {
-        lines.push('');
-        lines.push('# --- movarr:episodes:start ---');
-        lines.push('# Managed by Movarr — do not edit inside this block.');
-        lines.push('# Edit episode mappings in Movarr WebUI (History -> .plexmatch).');
-        lines.push(...epLines);
-        lines.push('# --- movarr:episodes:end ---');
-        lines.push('# Add custom rules below this line to override Movarr entries.');
-      }
-    }
-
-    const custom = plexmatchData.custom_lines ?? [];
-    if (custom.length > 0) {
-      lines.push('');
-      lines.push(...custom);
-    }
-    return lines.join('\n') + '\n';
-  });
-
-  const livePlexignorePreview = $derived.by(() => {
-    if (!plexmatchData) return '';
-    const ignFiles = plexmatchData.entries
-      .filter((e) => Boolean(plexmatchIgnored[e.rel_path]))
-      .map((e) => e.rel_path);
-    const custom = plexmatchData.plexignore_custom_lines ?? [];
-    if (ignFiles.length === 0 && custom.length === 0) return '';
-    const lines: string[] = [];
-    if (ignFiles.length > 0) {
-      lines.push('# --- movarr:ignore:start ---');
-      lines.push('# Managed by Movarr — do not edit inside this block.');
-      lines.push('# Edit ignored files in Movarr WebUI (History -> .plexmatch).');
-      lines.push(...ignFiles);
-      lines.push('# --- movarr:ignore:end ---');
-    }
-    if (custom.length > 0) {
-      if (lines.length > 0) lines.push('');
-      lines.push(...custom);
-    }
-    return lines.join('\n') + '\n';
-  });
-
-  function canonicalPlexmatchSlot(raw: string): string {
-    const up = raw.trim().toUpperCase();
-    const mSp = /^SP(\d{1,3})$/.exec(up);
-    if (mSp) return `S00E${String(Number(mSp[1])).padStart(2, '0')}`;
-    const mSe = /^S(\d{1,2})E(\d{1,3})(?:-E?(\d{1,3}))?$/.exec(up);
-    if (mSe) {
-      const base = `S${String(Number(mSe[1])).padStart(2, '0')}E${String(Number(mSe[2])).padStart(2, '0')}`;
-      return mSe[3] ? `${base}-E${String(Number(mSe[3])).padStart(2, '0')}` : base;
-    }
-    return up;
-  }
-
-  const plexmatchDuplicateSlots = $derived.by(() => {
-    if (!plexmatchData || !plexmatchIncludeEpisodes) return [] as string[];
-    const counts = new Map<string, number>();
-    for (const e of plexmatchData.entries) {
-      if (plexmatchIgnored[e.rel_path]) continue;
-      const val = (plexmatchDraft[e.rel_path] ?? '').trim();
-      if (!val) continue;
-      const slot = canonicalPlexmatchSlot(val);
-      counts.set(slot, (counts.get(slot) ?? 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .filter(([, cnt]) => cnt > 1)
-      .map(([slot]) => slot);
-  });
-
-  const plexmatchRows = $derived.by(() => {
-    const entries = plexmatchData?.entries ?? [];
-    return plexmatchTreeView ? treeRows(entries, plexmatchCollapsedDirs) : listRows(entries);
-  });
-
-  const plexmatchDirGroups = $derived.by(() => {
-    const groups = new Set<string>();
-    for (const e of plexmatchData?.entries ?? []) {
-      groups.add(e.dir_group || '');
-    }
-    return Array.from(groups).sort((a, b) => a.localeCompare(b));
-  });
-
-  async function openPlexmatchModal(it: TrackedItem) {
-    plexmatchModalItem = it;
-    plexmatchData = null;
-    plexmatchDraft = {};
-    plexmatchIgnored = {};
-    plexmatchLoading = true;
-    plexmatchShowPreview = false;
-    plexignoreShowPreview = false;
-    plexmatchBatchFolder = '__all__';
-    plexmatchCollapsedDirs = {};
-    plexmatchBatchStart = '';
-    try {
-      const res = await fetch(`/api/items/${encodeURIComponent(it.id)}/plexmatch`);
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        ontoast(m.plexmatch_load_failed({ detail: data.detail || String(res.status) }));
-        plexmatchModalItem = null;
-        return;
-      }
-      plexmatchData = data as PlexmatchModalData;
-      plexmatchIncludeEpisodes = Boolean(plexmatchData.include_episodes ?? true);
-      const draft: Record<string, string> = {};
-      const ign: Record<string, boolean> = {};
-      for (const e of plexmatchData.entries) {
-        draft[e.rel_path] = e.effective_hint;
-        if (e.ignored) ign[e.rel_path] = true;
-      }
-      plexmatchDraft = draft;
-      plexmatchIgnored = ign;
-    } catch (err) {
-      ontoast(m.plexmatch_load_failed({ detail: String(err) }));
-      plexmatchModalItem = null;
-    } finally {
-      plexmatchLoading = false;
-    }
-  }
-
-  function applyPlexmatchBatchFill() {
-    if (!plexmatchData) return;
-    const raw = plexmatchBatchStart.trim().toUpperCase();
-    const mSp = /^SP(\d{1,3})$/.exec(raw);
-    const mSe = /^S(\d{1,2})E(\d{1,3})$/.exec(raw);
-    if (!mSp && !mSe) {
-      ontoast(m.plexmatch_invalid_start());
-      return;
-    }
-    let counter = mSp ? Number(mSp[1]) : Number(mSe![2]);
-    const season = mSe ? Number(mSe[1]) : 0;
-    const next = { ...plexmatchDraft };
-    for (const e of plexmatchData.entries) {
-      if (plexmatchIgnored[e.rel_path]) continue;
-      if (plexmatchBatchFolder !== '__all__' && e.dir_group !== plexmatchBatchFolder) continue;
-      next[e.rel_path] = mSp
-        ? `SP${String(counter).padStart(2, '0')}`
-        : `S${String(season).padStart(2, '0')}E${String(counter).padStart(2, '0')}`;
-      counter += 1;
-    }
-    plexmatchDraft = next;
-  }
-
-  const plexmatchBatchTargets = $derived.by(() => {
-    if (!plexmatchData) return [] as PlexmatchEntry[];
-    return plexmatchData.entries.filter(
-      (e) => plexmatchBatchFolder === '__all__' || e.dir_group === plexmatchBatchFolder,
-    );
-  });
-
-  const plexmatchBatchFolderOptions = $derived.by<SelectOption[]>(() => {
-    if (!plexmatchData) return [];
-    return [
-      { value: '__all__', label: `All (${plexmatchData.entries.length})` },
-      ...plexmatchDirGroups.map((grp) => ({
-        value: grp,
-        label: grp || m.plexmatch_root_folder(),
-      })),
-    ];
-  });
-
-  const plexmatchBatchAllIgnored = $derived.by(() => {
-    const targets = plexmatchBatchTargets;
-    return targets.length > 0 && targets.every((e) => Boolean(plexmatchIgnored[e.rel_path]));
-  });
-
-  function togglePlexmatchBatchIgnore() {
-    const targets = plexmatchBatchTargets;
-    if (targets.length === 0) return;
-    const shouldIgnore = !plexmatchBatchAllIgnored;
-    const next = { ...plexmatchIgnored };
-    for (const e of targets) {
-      if (shouldIgnore) {
-        next[e.rel_path] = true;
-      } else {
-        delete next[e.rel_path];
-      }
-    }
-    plexmatchIgnored = next;
-  }
-
-  function resetPlexmatchToAuto() {
-    if (!plexmatchData) return;
-    const next: Record<string, string> = {};
-    for (const e of plexmatchData.entries) {
-      next[e.rel_path] = e.auto_hint;
-    }
-    plexmatchDraft = next;
-    plexmatchIgnored = {};
-  }
-
-  async function savePlexmatchModal() {
-    if (!plexmatchModalItem || !plexmatchData) return;
-    plexmatchSaving = true;
-    try {
-      // Only persist explicit overrides that differ from auto_hint (including explicit empty clears)
-      const overrides: Record<string, string> = {};
-      const ignoredFiles: string[] = [];
-      for (const e of plexmatchData.entries) {
-        if (plexmatchIgnored[e.rel_path]) {
-          ignoredFiles.push(e.rel_path);
-          continue;
-        }
-        const val = (plexmatchDraft[e.rel_path] ?? '').trim();
-        if (val !== e.auto_hint) {
-          overrides[e.rel_path] = val;
-        }
-      }
-      const res = await fetch(`/api/items/${encodeURIComponent(plexmatchModalItem.id)}/plexmatch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          episodes: overrides,
-          ignored_files: ignoredFiles,
-          include_episodes: plexmatchIncludeEpisodes,
-          write_file: true,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        ontoast(m.plexmatch_save_failed({ detail: data.detail || String(res.status) }));
-        return;
-      }
-      plexmatchData = {
-        ...plexmatchData,
-        plexmatch_exists: true,
-        plexignore_exists: Boolean(data.plexignore_exists ?? plexmatchData.plexignore_exists),
-        include_episodes: Boolean(data.include_episodes ?? plexmatchIncludeEpisodes),
-        custom_lines: data.custom_lines ?? plexmatchData.custom_lines,
-        ignored_files: data.ignored_files ?? ignoredFiles,
-        plexignore_custom_lines: data.plexignore_custom_lines ?? plexmatchData.plexignore_custom_lines,
-        plexignore_preview: data.plexignore_preview ?? plexmatchData.plexignore_preview,
-        entries: data.entries ?? plexmatchData.entries,
-        preview: data.preview ?? plexmatchData.preview,
-      };
-      plexmatchIncludeEpisodes = plexmatchData.include_episodes;
-      const refreshed: Record<string, string> = {};
-      const refreshedIgn: Record<string, boolean> = {};
-      for (const e of plexmatchData.entries) {
-        refreshed[e.rel_path] = e.effective_hint;
-        if (e.ignored) refreshedIgn[e.rel_path] = true;
-      }
-      plexmatchDraft = refreshed;
-      plexmatchIgnored = refreshedIgn;
-      ontoast(data.plex_refreshed ? m.plexmatch_saved_refreshed() : m.plexmatch_saved());
-      onrefresh();
-    } catch (err) {
-      ontoast(m.plexmatch_save_failed({ detail: String(err) }));
-    } finally {
-      plexmatchSaving = false;
-    }
-  }
+  let filesModalItem = $state<TrackedItem | null>(null);
   let confirmUndoItem = $state<TrackedItem | null>(null);
   let lastPointerShift = false;
 
@@ -1292,7 +961,24 @@
                 />
               </td>
               <td class="min-w-[180px] px-3 py-3 align-top">
-                <div class="font-medium text-ink break-words">{it.name}</div>
+                <div class="flex items-start gap-1.5">
+                  <div class="min-w-0 flex-1 font-medium text-ink break-words">{it.name}</div>
+                  {#if it.can_view_contents}
+                    <button
+                      type="button"
+                      onclick={() => { filesModalItem = it; }}
+                      data-tooltip={it.can_edit_plexmatch ? m.files_btn_tip_plexmatch() : m.files_btn_tip()}
+                      aria-label={m.files_btn()}
+                      class="mt-0.5 shrink-0 rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink"
+                    >
+                      {#if it.is_dir === false}
+                        <File class="h-3.5 w-3.5" />
+                      {:else}
+                        <FolderOpen class="h-3.5 w-3.5" />
+                      {/if}
+                    </button>
+                  {/if}
+                </div>
                 {#if metaSummary}
                   <div class="mt-1 text-xs text-ink-muted">{metaSummary}</div>
                 {/if}
@@ -1575,7 +1261,7 @@
     {@const it = openActionMenuItem}
     {@const canReorg = Boolean(it.can_classify && it.needs_reorganize)}
     {@const canReclass = Boolean(it.can_classify)}
-    {@const canPlexmatch = Boolean(it.status === 'moved' && it.can_edit_plexmatch)}
+    {@const canViewFiles = Boolean(it.can_view_contents)}
     {@const canRestore = Boolean(it.can_restore_original_name)}
     {@const canUndo = Boolean(it.can_classify && it.status === 'moved')}
     {@const canIgnore = Boolean(it.can_classify && it.status !== 'ignored' && it.status !== 'moved')}
@@ -1609,12 +1295,12 @@
       </button>
       <button
         type="button"
-        disabled={!canPlexmatch || busyIds[it.id]}
-        onclick={() => { const target = it; openActionMenuId = null; void openPlexmatchModal(target); }}
-        data-tooltip={m.plexmatch_btn_tip()}
+        disabled={!canViewFiles || busyIds[it.id]}
+        onclick={() => { const target = it; openActionMenuId = null; filesModalItem = target; }}
+        data-tooltip={it.can_edit_plexmatch ? m.files_btn_tip_plexmatch() : m.files_btn_tip()}
         class="flex w-full items-center px-3 py-1.5 text-left text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
       >
-        {m.plexmatch_btn()}
+        {m.files_btn()}
       </button>
       <button
         type="button"
@@ -1835,300 +1521,9 @@
   {/snippet}
 </Modal>
 
-<Modal
-  open={plexmatchModalItem !== null}
-  title={m.plexmatch_modal_title()}
-  maxWidth="max-w-3xl"
-  onclose={requestClosePlexmatchModal}
->
-  {#if plexmatchLoading}
-    <p class="py-6 text-center text-xs text-ink-muted">{m.plexmatch_loading()}</p>
-  {:else if plexmatchData}
-    <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface-subtle px-3 py-2 text-xs">
-        <div class="min-w-0">
-          <div class="font-semibold text-ink">
-            {plexmatchData.title}
-            {#if plexmatchData.tmdb_id}
-              <span class="ml-1.5 font-mono text-[11px] font-normal text-ink-muted">tmdb:{plexmatchData.tmdb_id}</span>
-            {/if}
-            {#if plexmatchData.imdb_id}
-              <span class="ml-1.5 font-mono text-[11px] font-normal text-ink-muted">{plexmatchData.imdb_id}</span>
-            {/if}
-          </div>
-          <div class="truncate font-mono text-[11px] text-ink-muted">{plexmatchData.plexmatch_path}</div>
-        </div>
-      </div>
-
-      <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
-        <input
-          type="checkbox"
-          bind:checked={plexmatchIncludeEpisodes}
-          class="mt-0.5 cursor-pointer accent-accent"
-        />
-        <div>
-          <span class="block font-semibold text-ink">{m.plexmatch_include_episodes_title()}</span>
-          <span class="block text-[11px] text-ink-muted">{m.plexmatch_include_episodes_desc()}</span>
-        </div>
-      </label>
-
-      {#if plexmatchIncludeEpisodes}
-      {#if plexmatchData.entries.length === 0}
-        <p class="py-4 text-center text-xs text-ink-muted">{m.plexmatch_empty()}</p>
-      {:else}
-        <div class="flex flex-wrap items-end gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-xs">
-          <div class="flex w-44 flex-col gap-1 text-[11px] text-ink-muted">
-            <span>{m.plexmatch_batch_folder()}</span>
-            <SearchableSelect
-              options={plexmatchBatchFolderOptions}
-              bind:value={plexmatchBatchFolder}
-              compact={true}
-            />
-          </div>
-          <label class="flex flex-col gap-1 text-[11px] text-ink-muted">
-            <span>{m.plexmatch_batch_start()}</span>
-            <input
-              type="text"
-              bind:value={plexmatchBatchStart}
-              placeholder="e.g. SP01"
-              class="field-input h-7 w-24 py-0 font-mono text-xs"
-            />
-          </label>
-          <Button variant="secondary" size="xs" onclick={applyPlexmatchBatchFill}>
-            {m.plexmatch_batch_fill()}
-          </Button>
-          <Button variant="secondary" size="xs" onclick={togglePlexmatchBatchIgnore}>
-            {plexmatchBatchAllIgnored ? m.plexmatch_batch_unignore() : m.plexmatch_batch_ignore()}
-          </Button>
-          <div class="ml-auto">
-            <Button variant="secondary" size="xs" onclick={resetPlexmatchToAuto}>
-              {m.plexmatch_reset_auto()}
-            </Button>
-          </div>
-        </div>
-
-        <div class="rounded-lg border border-line-subtle bg-surface-subtle/60 px-3 py-2 text-[11px] text-ink-muted">
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>{m.plexmatch_fmt_regular()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01</code></span>
-            <span>{m.plexmatch_fmt_multi()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S01E01-E02</code></span>
-            <span class="inline-flex items-center gap-1">
-              <span>{m.plexmatch_fmt_special()}: <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">S00E01</code> / <code class="rounded bg-surface px-1 py-0.5 font-mono text-ink">SP01</code></span>
-              <span
-                data-tooltip={m.plexmatch_fmt_sp_note()}
-                aria-label={m.plexmatch_fmt_sp_note()}
-                class="inline-flex cursor-help items-center text-ink-muted transition-colors hover:text-accent"
-              >
-                <CircleHelp class="h-3.5 w-3.5" />
-              </span>
-            </span>
-          </div>
-        </div>
-
-        {#if plexmatchDuplicateSlots.length > 0}
-          <div class="rounded-lg border border-warn-ink/20 bg-warn-soft px-3 py-2 text-xs font-medium text-warn-ink">
-            ⚠️ {m.plexmatch_dup_warning({ slots: plexmatchDuplicateSlots.join(', ') })}
-          </div>
-        {/if}
-
-        {@const plexIgnoredMappedDirs = Array.from(
-          new Set(
-            plexmatchData.entries
-              .filter((e) => e.plex_ignored_dir && !plexmatchIgnored[e.rel_path] && (plexmatchDraft[e.rel_path] ?? '').trim())
-              .map((e) => `${e.plex_ignored_dir}/`)
-          )
-        )}
-        {#if plexIgnoredMappedDirs.length > 0}
-          <div class="rounded-lg border border-warn-ink/20 bg-warn-soft px-3 py-2 text-xs font-medium text-warn-ink">
-            ⚠️ {m.plexmatch_plex_ignored_banner({ dirs: plexIgnoredMappedDirs.join(', ') })}
-          </div>
-        {/if}
-
-        <div class="max-h-72 overflow-y-auto rounded-lg border border-line-subtle">
-          <table class="w-full text-left text-xs">
-            <thead class="sticky top-0 bg-surface-subtle text-[11px] text-ink-muted">
-              <tr>
-                <th class="px-2.5 py-1.5 font-semibold">
-                  <div class="flex items-center gap-2">
-                    <span>{m.plexmatch_col_file()}</span>
-                    <button
-                      type="button"
-                      aria-pressed={plexmatchTreeView}
-                      onclick={() => { plexmatchTreeView = !plexmatchTreeView; }}
-                      class="rounded border border-line px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink"
-                    >
-                      {plexmatchTreeView ? m.plexmatch_view_list() : m.plexmatch_view_tree()}
-                    </button>
-                  </div>
-                </th>
-                <th class="w-20 px-2 py-1.5 font-semibold">{m.plexmatch_col_source()}</th>
-                <th class="w-32 px-2.5 py-1.5 font-semibold">{m.plexmatch_col_code()}</th>
-                <th class="w-16 px-2 py-1.5 text-center font-semibold" title={m.plexmatch_col_ignore_tip()}>{m.plexmatch_col_ignore()}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line-subtle">
-              {#each plexmatchRows as row (row.key)}
-                {#if row.kind === 'dir'}
-                <tr class="bg-surface-subtle/60">
-                  <td colspan="4" class="px-2.5 py-1" style:padding-left={`${0.625 + row.depth}rem`}>
-                    <button
-                      type="button"
-                      aria-expanded={!plexmatchCollapsedDirs[row.path]}
-                      onclick={() => {
-                        plexmatchCollapsedDirs = { ...plexmatchCollapsedDirs, [row.path]: !plexmatchCollapsedDirs[row.path] };
-                      }}
-                      class="flex w-full items-start gap-1.5 text-left font-mono text-[11px] font-semibold text-ink-secondary hover:text-ink"
-                    >
-                      <span class="shrink-0">{plexmatchCollapsedDirs[row.path] ? '▸' : '▾'}</span>
-                      <span class="break-all">{row.name}/</span>
-                      <span class="shrink-0 font-normal text-ink-muted">({row.count})</span>
-                    </button>
-                  </td>
-                </tr>
-                {:else}
-                {@const entry = row.entry}
-                {@const isIgnored = Boolean(plexmatchIgnored[entry.rel_path])}
-                {@const curVal = (plexmatchDraft[entry.rel_path] ?? '').trim()}
-                {@const curSrc = isIgnored ? 'ignored' : (curVal !== entry.auto_hint ? (curVal ? 'manual' : 'unmapped') : (curVal ? 'auto' : 'unmapped'))}
-                <tr class="hover:bg-surface-hover">
-                  <td
-                    class={`break-all px-2.5 py-1.5 font-mono text-[11px] ${isIgnored ? 'text-ink-muted line-through' : 'text-ink'}`}
-                    style:padding-left={`${0.625 + row.depth}rem`}
-                  >
-                    <div>{row.name}</div>
-                    {#if (entry.plex_ignored_dir && !isIgnored) || entry.bridged || entry.is_sample}
-                      <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
-                        {#if entry.bridged && !isIgnored}
-                          <span data-tooltip={m.plexmatch_bridged_tip({ path: entry.bridge_rel_path || '_MovarrLinks/' })}>
-                            <Chip variant="accent" shape="tag">
-                              {m.plexmatch_bridged_badge()}
-                            </Chip>
-                          </span>
-                        {:else if entry.plex_ignored_dir && !isIgnored}
-                          <span data-tooltip={m.plexmatch_plex_ignored_dir_tip({ dir: entry.plex_ignored_dir })}>
-                            <Chip variant="warn" shape="tag">
-                              {m.plexmatch_plex_ignored_dir_badge({ dir: entry.plex_ignored_dir })}
-                            </Chip>
-                          </span>
-                        {/if}
-                        {#if entry.is_sample}
-                          <Chip variant="neutral" shape="tag">{m.plexmatch_sample_badge()}</Chip>
-                        {/if}
-                      </div>
-                    {/if}
-                  </td>
-                  <td class="px-2 py-1.5">
-                    {#if curSrc === 'ignored'}
-                      <Chip variant="neutral" shape="tag">{m.plexmatch_src_ignored()}</Chip>
-                    {:else if curSrc === 'manual'}
-                      <Chip variant="accent" shape="tag">{m.plexmatch_src_manual()}</Chip>
-                    {:else if curSrc === 'auto'}
-                      <Chip variant="success" shape="tag">{m.plexmatch_src_auto()}</Chip>
-                    {:else}
-                      <Chip variant="warn" shape="tag">{m.plexmatch_src_unmapped()}</Chip>
-                    {/if}
-                  </td>
-                  <td class="px-2.5 py-1.5">
-                    <input
-                      type="text"
-                      disabled={isIgnored}
-                      value={plexmatchDraft[entry.rel_path] ?? ''}
-                      oninput={(e) => {
-                        plexmatchDraft = {
-                          ...plexmatchDraft,
-                          [entry.rel_path]: (e.currentTarget as HTMLInputElement).value,
-                        };
-                      }}
-                      placeholder={m.plexmatch_code_empty_placeholder()}
-                      class="field-input h-7 w-full py-0 font-mono text-xs disabled:opacity-45"
-                    />
-                  </td>
-                  <td class="px-2 py-1.5 text-center">
-                    <input
-                      type="checkbox"
-                      checked={isIgnored}
-                      title={m.plexmatch_col_ignore_tip()}
-                      onchange={(e) => {
-                        const checked = (e.currentTarget as HTMLInputElement).checked;
-                        const next = { ...plexmatchIgnored };
-                        if (checked) {
-                          next[entry.rel_path] = true;
-                        } else {
-                          delete next[entry.rel_path];
-                        }
-                        plexmatchIgnored = next;
-                      }}
-                      class="cursor-pointer accent-accent"
-                    />
-                  </td>
-                </tr>
-                {/if}
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-      {/if}
-
-      <div class="rounded-lg border border-line-subtle bg-surface-subtle">
-        <button
-          type="button"
-          onclick={() => { plexmatchShowPreview = !plexmatchShowPreview; }}
-          class="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs font-medium text-ink-secondary hover:text-ink"
-        >
-          <span>{m.plexmatch_preview_toggle()}</span>
-          <span>{plexmatchShowPreview ? '▲' : '▼'}</span>
-        </button>
-        {#if plexmatchShowPreview}
-          <pre class="max-h-48 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{livePlexmatchPreview}</pre>
-        {/if}
-      </div>
-
-      {#if livePlexignorePreview}
-        <div class="rounded-lg border border-line-subtle bg-surface-subtle">
-          <button
-            type="button"
-            onclick={() => { plexignoreShowPreview = !plexignoreShowPreview; }}
-            class="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs font-medium text-ink-secondary hover:text-ink"
-          >
-            <span>{m.plexmatch_ignore_preview_toggle()}</span>
-            <span>{plexignoreShowPreview ? '▲' : '▼'}</span>
-          </button>
-          {#if plexignoreShowPreview}
-            <pre class="max-h-40 overflow-auto border-t border-line-subtle px-3 py-2 font-mono text-[11px] text-ink-secondary">{livePlexignorePreview}</pre>
-          {/if}
-        </div>
-        <p class="px-0.5 text-[11px] text-ink-muted">{m.plexmatch_ignore_dance_hint()}</p>
-      {/if}
-    </div>
-  {/if}
-  {#snippet actions()}
-    <Button variant="secondary" disabled={plexmatchSaving} onclick={requestClosePlexmatchModal}>
-      {m.plexmatch_close_btn()}
-    </Button>
-    <Button variant="primary" disabled={plexmatchLoading || plexmatchSaving || !plexmatchData} onclick={savePlexmatchModal}>
-      {plexmatchSaving ? m.plexmatch_saving() : m.plexmatch_save_btn()}
-    </Button>
-  {/snippet}
-</Modal>
-
-<Modal
-  open={confirmDiscardPlexmatch}
-  title={m.plexmatch_discard_title()}
-  onclose={() => { confirmDiscardPlexmatch = false; }}
->
-  <p>{m.plexmatch_discard_desc()}</p>
-  {#snippet actions()}
-    <Button variant="secondary" onclick={() => { confirmDiscardPlexmatch = false; }}>
-      {m.btn_stay()}
-    </Button>
-    <Button
-      variant="danger"
-      onclick={() => {
-        confirmDiscardPlexmatch = false;
-        plexmatchModalItem = null;
-      }}
-    >
-      {m.plexmatch_discard_confirm()}
-    </Button>
-  {/snippet}
-</Modal>
+<ItemFilesModal
+  item={filesModalItem}
+  onclose={() => { filesModalItem = null; }}
+  {onrefresh}
+  {ontoast}
+/>

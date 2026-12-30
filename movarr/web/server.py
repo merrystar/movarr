@@ -1213,11 +1213,18 @@ def create_fastapi_app(
         has_action_handler = bool(item_action_handler)
 
         def _build_items() -> list[dict[str, Any]]:
-            # Single directory listing for Inbox instead of per-row stat() calls over NFS
+            # Single scandir pass for Inbox instead of per-row stat() calls over NFS
+            torrent_is_dir: dict[str, bool] = {}
             try:
-                torrent_names: set[str] = set(os.listdir(cfg.torrent_dir))
+                with os.scandir(cfg.torrent_dir) as it_dir:
+                    for entry in it_dir:
+                        try:
+                            torrent_is_dir[entry.name] = entry.is_dir()
+                        except OSError:
+                            torrent_is_dir[entry.name] = False
             except OSError:
-                torrent_names = set()
+                torrent_is_dir = {}
+            torrent_names = set(torrent_is_dir.keys())
 
             split_members: dict[str, list[tuple[str, str]]] = {}
             for r in state.list_split_items():
@@ -1340,6 +1347,8 @@ def create_fastapi_app(
                     "incomplete_meta": incomplete_meta,
                     "unmatched_meta": unmatched_meta,
                     "can_edit_plexmatch": can_edit_plexmatch,
+                    "can_view_contents": bool((st == "moved" and exists_in_media) or (st != "moved" and exists_in_torrent)),
+                    "is_dir": bool(is_dir if st == "moved" else torrent_is_dir.get(real_name, False)),
                     "has_custom_plexmatch": has_custom_plexmatch,
                     "can_restore_original_name": can_restore_original_name,
                     "original_name": original_name,
@@ -1371,6 +1380,218 @@ def create_fastapi_app(
             on_download_added()
         return {"ok": True, "detail": detail}
 
+    _SUBTITLE_EXTS = {
+        ".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".smi", ".sami", ".mks",
+    }
+    _VIEWER_INTERNAL_FILES = {".movarr.json", ".plexmatch", ".plexignore", ".ds_store"}
+    _VIEWER_INTERNAL_DIRS = {"_movarrlinks"}
+
+    def _inspect_plexmatch_for_record(iid: str, rec: dict[str, Any], dst_path: Path) -> dict[str, Any]:
+        owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories, is_dir_hint=True)
+        root_dir = resolve_title_folder_path(dst_path, cfg.media_dir, owner_cat, is_dir=True)
+        meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
+        if root_dir == dst_path and in_parent and meta_dir.is_dir():
+            root_dir = meta_dir
+        try:
+            scope_prefix = (
+                dst_path.relative_to(root_dir).as_posix().strip("/")
+                if root_dir != dst_path
+                else ""
+            )
+        except ValueError:
+            scope_prefix = ""
+        meta_dict = dict(read_meta(root_dir) or {})
+        if root_dir != dst_path and isinstance(meta, dict):
+            for k in ("title", "tmdb_id", "imdb_id", "media_type"):
+                if not meta_dict.get(k) and meta.get(k):
+                    meta_dict[k] = meta[k]
+
+        target_dir = root_dir
+        title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
+        tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
+        imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
+        all_entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
+        scope_slash = f"{scope_prefix}/" if scope_prefix else ""
+        entries = (
+            [e for e in all_entries if str(e["rel_path"]).startswith(scope_slash)]
+            if scope_slash
+            else all_entries
+        )
+        pm_path = target_dir / ".plexmatch"
+        existing_text = ""
+        if pm_path.is_file():
+            try:
+                existing_text = pm_path.read_text(encoding="utf-8")
+            except OSError:
+                existing_text = ""
+        media_type = str(meta_dict.get("media_type") or rec.get("media_type") or "").strip().lower()
+        if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
+            include_episodes = bool(meta_dict["plexmatch_include_episodes"])
+        else:
+            include_episodes = (MANAGED_EPISODES_START in existing_text) or (media_type == "tv")
+        custom_lines = extract_custom_plexmatch_lines(existing_text)
+        preview = build_plexmatch_content(
+            title=title,
+            tmdb_id=int(tmdb_id) if tmdb_id else None,
+            imdb_id=imdb_id,
+            episode_entries=all_entries if include_episodes else [],
+            existing_content=existing_text,
+        )
+        pi_path = target_dir / ".plexignore"
+        existing_pi_text = ""
+        if pi_path.is_file():
+            try:
+                existing_pi_text = pi_path.read_text(encoding="utf-8")
+            except OSError:
+                existing_pi_text = ""
+        all_ignored = [str(e["rel_path"]) for e in all_entries if e.get("ignored")]
+        ignored_files = (
+            [p for p in all_ignored if p.startswith(scope_slash)]
+            if scope_slash
+            else all_ignored
+        )
+        plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
+        plexignore_preview = build_plexignore_content(all_ignored, existing_content=existing_pi_text)
+        try:
+            rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
+        except ValueError:
+            rel_dir = str(target_dir)
+        return {
+            "ok": True,
+            "item_id": iid,
+            "target_dir": rel_dir,
+            "scope_prefix": scope_prefix,
+            "plexmatch_path": f"{rel_dir}/.plexmatch",
+            "plexmatch_exists": pm_path.is_file(),
+            "plexignore_exists": pi_path.is_file(),
+            "title": title,
+            "tmdb_id": int(tmdb_id) if tmdb_id else None,
+            "imdb_id": imdb_id,
+            "include_episodes": include_episodes,
+            "custom_lines": custom_lines,
+            "ignored_files": ignored_files,
+            "plexignore_custom_lines": plexignore_custom_lines,
+            "plexignore_preview": plexignore_preview,
+            "entries": entries,
+            "preview": preview,
+        }
+
+    @app.get("/api/items/{item_id}/contents", tags=["Items"], summary="Inspect Item File Contents", responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
+    async def get_item_contents(item_id: str) -> dict[str, Any]:
+        iid = item_id.strip()
+        rec = state.get_by_id(iid)
+        if not rec:
+            raise HTTPException(status_code=404, detail="Item not found")
+        st = str(rec.get("status") or "")
+        real_name = str(rec.get("name") or "").strip()
+        if st == "moved":
+            dst_raw = str(rec.get("dst_path") or "").strip()
+            target_path = Path(dst_raw) if dst_raw else None
+            base_root = cfg.media_dir
+        else:
+            target_path = (cfg.torrent_dir / real_name) if real_name else None
+            base_root = cfg.torrent_dir
+
+        if not target_path or (not target_path.exists() and not target_path.is_symlink()):
+            raise HTTPException(status_code=404, detail="Item is not accessible on disk")
+
+        def _inspect_contents() -> dict[str, Any]:
+            video_exts = {e.lower() for e in settings.video_extensions}
+            files: list[dict[str, Any]] = []
+            total_bytes = 0
+            video_count = 0
+            is_dir = target_path.is_dir()
+
+            def _classify_ext(p: Path) -> str:
+                suf = p.suffix.lower()
+                if suf in video_exts:
+                    return "video"
+                if suf in _SUBTITLE_EXTS:
+                    return "subtitle"
+                return "other"
+
+            if not is_dir:
+                try:
+                    sz = int(target_path.stat().st_size)
+                except OSError:
+                    sz = 0
+                kind = _classify_ext(target_path)
+                if kind == "video":
+                    video_count = 1
+                total_bytes = sz
+                files.append({
+                    "rel_path": target_path.name,
+                    "size_bytes": sz,
+                    "kind": kind,
+                    "dir_group": "",
+                })
+            else:
+                for cur_root, dirs, filenames in os.walk(target_path):
+                    dirs[:] = sorted(
+                        (d for d in dirs if d.lower() not in _VIEWER_INTERNAL_DIRS and not d.startswith(".")),
+                        key=str.lower,
+                    )
+                    cur_path = Path(cur_root)
+                    for fn in sorted(filenames, key=str.lower):
+                        fn_low = fn.lower()
+                        if fn_low in _VIEWER_INTERNAL_FILES or fn.startswith("._"):
+                            continue
+                        fp = cur_path / fn
+                        try:
+                            rel = fp.relative_to(target_path).as_posix()
+                        except ValueError:
+                            continue
+                        try:
+                            sz = int(fp.stat().st_size)
+                        except OSError:
+                            sz = 0
+                        kind = _classify_ext(fp)
+                        if kind == "video":
+                            video_count += 1
+                        total_bytes += sz
+                        parent_rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                        files.append({
+                            "rel_path": rel,
+                            "size_bytes": sz,
+                            "kind": kind,
+                            "dir_group": parent_rel,
+                        })
+
+            path_for_display = target_path if is_dir else target_path.parent
+            try:
+                rel_display = path_for_display.relative_to(base_root).as_posix()
+                display_path = "/" if rel_display in ("", ".") else rel_display
+            except ValueError:
+                display_path = str(path_for_display)
+
+            can_edit_plexmatch = False
+            plexmatch_payload: dict[str, Any] | None = None
+            if st == "moved" and is_dir:
+                owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories, is_dir_hint=True)
+                if owner_cat is not None and bool(owner_cat.write_plexmatch):
+                    can_edit_plexmatch = True
+                    plexmatch_payload = _inspect_plexmatch_for_record(iid, rec, target_path)
+
+            return {
+                "ok": True,
+                "item_id": iid,
+                "name": real_name,
+                "status": st,
+                "is_dir": is_dir,
+                "display_path": display_path,
+                "title": str(rec.get("matched_title") or real_name or target_path.name).strip(),
+                "tmdb_id": rec.get("tmdb_id"),
+                "imdb_id": str(rec.get("imdb_id") or "").strip(),
+                "total_files": len(files),
+                "video_count": video_count,
+                "total_bytes": total_bytes,
+                "files": files,
+                "can_edit_plexmatch": can_edit_plexmatch,
+                "plexmatch": plexmatch_payload,
+            }
+
+        return await asyncio.to_thread(_inspect_contents)
+
     @app.get("/api/items/{item_id}/plexmatch", tags=["Items"], summary="Inspect .plexmatch Episode Mappings", responses={401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
     async def get_item_plexmatch(item_id: str) -> dict[str, Any]:
         iid = item_id.strip()
@@ -1382,98 +1603,7 @@ def create_fastapi_app(
         if not dst_path or not dst_path.is_dir():
             raise HTTPException(status_code=400, detail="Item destination is not an accessible directory")
 
-        def _resolve_plexmatch_context() -> tuple[Path, str, dict[str, Any]]:
-            owner_cat = resolve_moved_item_category(rec, cfg.media_dir, settings.categories, is_dir_hint=True)
-            root_dir = resolve_title_folder_path(dst_path, cfg.media_dir, owner_cat, is_dir=True)
-            meta, meta_dir, in_parent = read_item_meta(dst_path, str(rec.get("name") or ""), is_dir=True)
-            if root_dir == dst_path and in_parent and meta_dir.is_dir():
-                root_dir = meta_dir
-            try:
-                scope_prefix = (
-                    dst_path.relative_to(root_dir).as_posix().strip("/")
-                    if root_dir != dst_path
-                    else ""
-                )
-            except ValueError:
-                scope_prefix = ""
-            root_meta = dict(read_meta(root_dir) or {})
-            if root_dir != dst_path and isinstance(meta, dict):
-                for k in ("title", "tmdb_id", "imdb_id", "media_type"):
-                    if not root_meta.get(k) and meta.get(k):
-                        root_meta[k] = meta[k]
-            return root_dir, scope_prefix, root_meta
-
-        def _inspect() -> dict[str, Any]:
-            target_dir, scope_prefix, meta_dict = _resolve_plexmatch_context()
-            title = str(meta_dict.get("title") or rec.get("matched_title") or target_dir.name).strip()
-            tmdb_id = meta_dict.get("tmdb_id") if meta_dict.get("tmdb_id") is not None else rec.get("tmdb_id")
-            imdb_id = str(meta_dict.get("imdb_id") or rec.get("imdb_id") or "").strip()
-            all_entries = build_episode_mapping_entries(target_dir, video_exts=settings.video_extensions)
-            scope_slash = f"{scope_prefix}/" if scope_prefix else ""
-            entries = (
-                [e for e in all_entries if str(e["rel_path"]).startswith(scope_slash)]
-                if scope_slash
-                else all_entries
-            )
-            pm_path = target_dir / ".plexmatch"
-            existing_text = ""
-            if pm_path.is_file():
-                try:
-                    existing_text = pm_path.read_text(encoding="utf-8")
-                except OSError:
-                    existing_text = ""
-            media_type = str(meta_dict.get("media_type") or rec.get("media_type") or "").strip().lower()
-            if isinstance(meta_dict.get("plexmatch_include_episodes"), bool):
-                include_episodes = bool(meta_dict["plexmatch_include_episodes"])
-            else:
-                include_episodes = (MANAGED_EPISODES_START in existing_text) or (media_type == "tv")
-            custom_lines = extract_custom_plexmatch_lines(existing_text)
-            preview = build_plexmatch_content(
-                title=title,
-                tmdb_id=int(tmdb_id) if tmdb_id else None,
-                imdb_id=imdb_id,
-                episode_entries=all_entries if include_episodes else [],
-                existing_content=existing_text,
-            )
-            pi_path = target_dir / ".plexignore"
-            existing_pi_text = ""
-            if pi_path.is_file():
-                try:
-                    existing_pi_text = pi_path.read_text(encoding="utf-8")
-                except OSError:
-                    existing_pi_text = ""
-            all_ignored = [str(e["rel_path"]) for e in all_entries if e.get("ignored")]
-            ignored_files = (
-                [p for p in all_ignored if p.startswith(scope_slash)]
-                if scope_slash
-                else all_ignored
-            )
-            plexignore_custom_lines = extract_custom_plexignore_lines(existing_pi_text)
-            plexignore_preview = build_plexignore_content(all_ignored, existing_content=existing_pi_text)
-            try:
-                rel_dir = target_dir.relative_to(cfg.media_dir).as_posix()
-            except ValueError:
-                rel_dir = str(target_dir)
-            return {
-                "ok": True,
-                "item_id": iid,
-                "target_dir": rel_dir,
-                "plexmatch_path": f"{rel_dir}/.plexmatch",
-                "plexmatch_exists": pm_path.is_file(),
-                "plexignore_exists": pi_path.is_file(),
-                "title": title,
-                "tmdb_id": int(tmdb_id) if tmdb_id else None,
-                "imdb_id": imdb_id,
-                "include_episodes": include_episodes,
-                "custom_lines": custom_lines,
-                "ignored_files": ignored_files,
-                "plexignore_custom_lines": plexignore_custom_lines,
-                "plexignore_preview": plexignore_preview,
-                "entries": entries,
-                "preview": preview,
-            }
-
-        return await asyncio.to_thread(_inspect)
+        return await asyncio.to_thread(_inspect_plexmatch_for_record, iid, rec, dst_path)
 
     @app.post("/api/items/{item_id}/plexmatch", tags=["Items"], summary="Save .plexmatch Episode Mappings", responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 404: ERROR_RESPONSES[404]})
     async def save_item_plexmatch(item_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
