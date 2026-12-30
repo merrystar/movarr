@@ -4,6 +4,7 @@
   import SearchableSelect from '../../components/SearchableSelect.svelte';
   import SecretField from '../../components/SecretField.svelte';
   import StatusBadge from '../../components/StatusBadge.svelte';
+  import { localizeApiMessage } from '../../apiMessage';
   import * as m from '../../../paraglide/messages';
   import {
     NOTIF_SCHEMAS,
@@ -338,7 +339,7 @@
           saveBotTestStates(nextState);
         }
       } else {
-        ontoast(m.toast_test_failed({ detail: String(data.detail || res.status) }));
+        ontoast(m.toast_test_failed({ detail: localizeApiMessage(data, String(res.status)) }));
       }
     } catch (err) {
       ontoast(m.toast_test_error({ error: String(err) }));

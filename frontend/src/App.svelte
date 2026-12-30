@@ -3,6 +3,7 @@
   import { flip } from 'svelte/animate';
   import { fly } from 'svelte/transition';
   import { KeyRound, LogOut, Monitor, Moon, Sun, User } from 'lucide-svelte';
+  import { localizeApiMessage } from './lib/apiMessage';
   import * as m from './paraglide/messages';
   import { setLocale } from './paraglide/runtime';
   import Button from './lib/components/Button.svelte';
@@ -83,7 +84,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        accountError = data.detail || m.security_err_failed();
+        accountError = localizeApiMessage(data, m.security_err_failed());
         return;
       }
       authUsername = data.username || accountUsername.trim();

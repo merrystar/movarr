@@ -4,6 +4,7 @@
   import Chip from './Chip.svelte';
   import Modal from './Modal.svelte';
   import SearchableSelect from './SearchableSelect.svelte';
+  import { localizeApiMessage } from '../apiMessage';
   import { listRows, treeRows } from '../fileTree';
   import * as m from '../../paraglide/messages';
   import type { SelectOption, TrackedItem } from '../types';
@@ -283,7 +284,7 @@
       const res = await fetch(`/api/items/${encodeURIComponent(target.id)}/contents`);
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        ontoast(m.files_load_failed({ detail: data.detail || String(res.status) }));
+        ontoast(m.files_load_failed({ detail: localizeApiMessage(data, String(res.status)) }));
         onclose();
         return;
       }
@@ -402,7 +403,7 @@
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        ontoast(m.plexmatch_save_failed({ detail: data.detail || String(res.status) }));
+        ontoast(m.plexmatch_save_failed({ detail: localizeApiMessage(data, String(res.status)) }));
         return;
       }
       plexmatchData = {

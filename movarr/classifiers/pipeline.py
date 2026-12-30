@@ -91,6 +91,8 @@ class Classification:
     locale: str | None = None
     confidence: float = 0.0
     reason: str = ""
+    reason_code: str = ""
+    reason_params: dict[str, Any] = field(default_factory=dict)
     matched_title: str = ""
     original_title: str = ""
     year: int | None = None
@@ -218,11 +220,11 @@ async def _classify_item_core(
 
     # Case 1: Excluded items (hidden files, ignore list, non-video files/folders)
     if name.startswith(".") or matches_ignore_pattern(name, cfg.ignore_names):
-        return Classification("skip", "Case 1 (Excluded)", reason="Hidden or ignored name")
+        return Classification("skip", "Case 1 (Excluded)", reason="Hidden or ignored name", reason_code="hidden_or_ignored")
 
     video_count = count_video_files(path, video_exts, exclude=exclude)
     if video_count == 0:
-        return Classification("skip", "Case 1 (Excluded)", reason="No video files found")
+        return Classification("skip", "Case 1 (Excluded)", reason="No video files found", reason_code="no_video_files")
 
     tp_chain = list(settings.title_parsers)
     if tp_chain == ["builtin"] and cfg.title_parser != "builtin":
@@ -253,6 +255,7 @@ async def _classify_item_core(
                 category=adult_cat_id,
                 confidence=1.0,
                 reason="Adult keyword detected (auto-move enabled)",
+                reason_code="adult_keyword_auto",
             )
         if settings.adult_skip_external:
             return Classification(
@@ -261,6 +264,7 @@ async def _classify_item_core(
                 category=adult_cat_id,
                 confidence=0.0,
                 reason="Adult keyword detected (skipped external APIs)",
+                reason_code="adult_keyword_skipped_api",
             )
         return await _fallback_or_ask(
             name=name,
@@ -273,6 +277,7 @@ async def _classify_item_core(
                 category=adult_cat_id,
                 confidence=0.0,
                 reason="Adult keyword detected",
+                reason_code="adult_keyword",
             ),
             tmdb_hint=f"adult keyword suspected{inner_hint_suffix}",
         )
@@ -306,6 +311,8 @@ async def _classify_item_core(
                 category=default_tv_id if tv_hint else default_movie_id,
                 confidence=0.5,
                 reason=f"{provider_label} not configured (parsed title: {titles[0]})",
+                reason_code="provider_not_configured",
+                reason_params={"provider": provider_label, "query": titles[0]},
             ),
             tmdb_hint=f"tmdb disabled{inner_hint_suffix}",
         )
@@ -449,6 +456,8 @@ async def _classify_item_core(
                 category=default_tv_id if tv_hint else default_movie_id,
                 confidence=0.0,
                 reason=f"No {provider_label} results (query: {titles[0]})",
+                reason_code="no_results",
+                reason_params={"provider": provider_label, "query": titles[0]},
             ),
             tmdb_hint=f"no match{inner_hint_suffix}",
         )
@@ -472,6 +481,8 @@ async def _classify_item_core(
                 category=adult_cat_id,
                 confidence=top["score"],
                 reason=f"{hit_provider} adult=true ({top['title']})",
+                reason_code="adult_metadata",
+                reason_params={"provider": hit_provider, "title": top["title"]},
                 matched_title=top["title"],
                 tmdb_id=top_tmdb_id,
                 imdb_id=str(top.get("imdb_id") or ""),
@@ -544,6 +555,13 @@ async def _classify_item_core(
             locale=_locale_for(matched_cat),
             confidence=top["score"],
             reason=f"{kind_lbl} ({top['title']}, {top['score']:.2f}){parser_via_suffix}",
+            reason_code="metadata_match",
+            reason_params={
+                "kind": kind_lbl,
+                "title": top["title"],
+                "score": f"{top['score']:.2f}",
+                "via": parser_via_suffix,
+            },
             matched_title=top["title"],
             original_title=str(top.get("original_title") or top.get("original_name") or ""),
             year=int(item_year) if item_year else None,
@@ -570,6 +588,13 @@ async def _classify_item_core(
             locale=locale,
             confidence=top["score"],
             reason=f"{hit_provider}: {top['title']} ({top['score']:.2f} < {threshold:.2f} or tie)",
+            reason_code="low_confidence",
+            reason_params={
+                "provider": hit_provider,
+                "title": top["title"],
+                "score": f"{top['score']:.2f}",
+                "threshold": f"{threshold:.2f}",
+            },
             matched_title=top["title"],
             original_title=str(top.get("original_title") or top.get("original_name") or ""),
             year=top.get("year") or year,
@@ -621,6 +646,8 @@ async def _fallback_or_ask(
                 locale=None,
                 confidence=g_conf,
                 reason=f"{provider_label} ({g_reason}, {g_conf:.2f})",
+                reason_code="ai_match",
+                reason_params={"provider": provider_label, "detail": g_reason, "score": f"{g_conf:.2f}"},
             )
         resolved_locale = fallback.locale or g.get("country")
         final_country = None
@@ -644,6 +671,8 @@ async def _fallback_or_ask(
             origin_country=ai_origin_country,
             confidence=g_conf,
             reason=f"{provider_label} ({g_reason}, {g_conf:.2f})",
+            reason_code="ai_match",
+            reason_params={"provider": provider_label, "detail": g_reason, "score": f"{g_conf:.2f}"},
         )
 
     resolved_locale = fallback.locale or g.get("country")
@@ -658,6 +687,14 @@ async def _fallback_or_ask(
         locale=resolved_locale,
         confidence=g_conf,
         reason=f"{provider_label} suggestion: {rec_name} ({g_reason}, {g_conf:.2f} < {threshold:.2f})",
+        reason_code="ai_low_confidence",
+        reason_params={
+            "provider": provider_label,
+            "suggested": rec_name,
+            "detail": g_reason,
+            "score": f"{g_conf:.2f}",
+            "threshold": f"{threshold:.2f}",
+        },
     )
 
 

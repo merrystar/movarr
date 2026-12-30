@@ -7,6 +7,8 @@
   import ItemFilesModal from '../components/ItemFilesModal.svelte';
   import Modal from '../components/Modal.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
+  import { localizeApiMessage } from '../apiMessage';
+  import { classifyReasonWarning, formatItemReason } from '../reasonFormat';
   import { matchesSearchQuery, parseSearchQuery } from '../searchQuery';
   import * as m from '../../paraglide/messages';
   import type { CategoryRule, SelectOption, TrackedItem } from '../types';
@@ -108,38 +110,7 @@
     cls: string;
   }
 
-  function classifyReasonWarning(reason: string | undefined): ReasonWarning | null {
-    const low = (reason || '').toLowerCase();
-    if (!low) return null;
-    if (
-      low.includes('duplicate item detected') ||
-      low.includes('duplicate folder') ||
-      low.includes('already exists')
-    ) {
-      return {
-        label: m.queue_warn_duplicate(),
-        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
-      };
-    }
-    if (low.includes('missing token:')) {
-      return {
-        label: m.queue_warn_missing_token(),
-        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
-      };
-    }
-    if (
-      low.includes('adult keyword') ||
-      low.includes('adult=true') ||
-      low.includes('adult content')
-    ) {
-      return {
-        label: m.queue_warn_adult(),
-        cls: 'border-warn-ink/20 bg-warn-soft text-warn-ink',
-      };
-    }
-    return null;
-  }
-
+  let expandedReasonIds = $state<Record<string, boolean>>({});
   let loadedMode = $state<'queue' | 'history' | null>(null);
   let statusFilter = $state('moved');
   let search = $state('');
@@ -598,10 +569,10 @@
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        ontoast(data.detail || m.queue_toast_done());
+        ontoast(localizeApiMessage(data, m.queue_toast_done()));
         await onrefresh();
       } else {
-        ontoast(m.queue_toast_action_failed({ detail: String(data.error || data.detail || res.status) }));
+        ontoast(m.queue_toast_action_failed({ detail: localizeApiMessage(data, String(res.status)) }));
       }
     } catch (err) {
       ontoast(m.queue_toast_action_error({ error: String(err) }));
@@ -935,12 +906,13 @@
                   : m.queue_suggested_prefix({ name: it.suggested })
                 : '-')}
             {@const isSelected = Boolean(selectedIds[it.id])}
-            {@const warnInfo = it.status !== 'moved' ? classifyReasonWarning(it.reason) : null}
+            {@const reasonInfo = formatItemReason(it)}
+            {@const warnInfo = it.status !== 'moved' ? classifyReasonWarning(it) : null}
             {@const metaSummary = [
               it.matched_title ? m.queue_matched_prefix({ title: it.matched_title }) : '',
               it.tmdb_id ? `TMDB #${it.tmdb_id}` : '',
               it.imdb_id ? `IMDb ${it.imdb_id}` : '',
-              !warnInfo && it.reason && it.status !== 'moved' ? it.reason : '',
+              !warnInfo && reasonInfo.summary && it.status !== 'moved' ? reasonInfo.summary : '',
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -980,13 +952,36 @@
                   {/if}
                 </div>
                 {#if metaSummary}
-                  <div class="mt-1 text-xs text-ink-muted">{metaSummary}</div>
+                  <div class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+                    <span>{metaSummary}</span>
+                    {#if !warnInfo && reasonInfo.detail && it.status !== 'moved'}
+                      <button
+                        type="button"
+                        onclick={() => { expandedReasonIds = { ...expandedReasonIds, [it.id]: !expandedReasonIds[it.id] }; }}
+                        class="text-[11px] font-medium text-accent hover:underline"
+                      >
+                        {expandedReasonIds[it.id] ? m.reason_details_hide() : m.reason_details_show()}
+                      </button>
+                    {/if}
+                  </div>
                 {/if}
-                {#if warnInfo && it.reason}
+                {#if warnInfo && reasonInfo.summary}
                   <div class={`mt-1.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-md border px-2 py-1 text-xs ${warnInfo.cls}`}>
                     <span class="shrink-0 font-semibold">{warnInfo.label}</span>
-                    <span class="break-words opacity-90">{it.reason}</span>
+                    <span class="break-words opacity-90">{reasonInfo.summary}</span>
+                    {#if reasonInfo.detail}
+                      <button
+                        type="button"
+                        onclick={() => { expandedReasonIds = { ...expandedReasonIds, [it.id]: !expandedReasonIds[it.id] }; }}
+                        class="ml-1 shrink-0 text-[11px] font-semibold underline opacity-85 hover:opacity-100"
+                      >
+                        {expandedReasonIds[it.id] ? m.reason_details_hide() : m.reason_details_show()}
+                      </button>
+                    {/if}
                   </div>
+                {/if}
+                {#if reasonInfo.detail && expandedReasonIds[it.id] && it.status !== 'moved'}
+                  <pre class="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line-subtle bg-surface-subtle p-2 font-mono text-[11px] text-ink-secondary">{reasonInfo.detail}</pre>
                 {/if}
               </td>
               <td class="px-3 py-3 align-top">

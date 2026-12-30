@@ -5,6 +5,7 @@
   import SearchableSelect from '../../components/SearchableSelect.svelte';
   import SecretField from '../../components/SecretField.svelte';
   import StatusBadge from '../../components/StatusBadge.svelte';
+  import { localizeApiMessage } from '../../apiMessage';
   import * as m from '../../../paraglide/messages';
   import type {
     PlexLibraryInfo,
@@ -234,7 +235,7 @@
       } else {
         testServiceResult = {
           ...testServiceResult,
-          [svc]: { ok: false, text: data.detail || m.toast_connection_failed({ status: String(res.status) }) },
+          [svc]: { ok: false, text: localizeApiMessage(data, m.toast_connection_failed({ status: String(res.status) })) },
         };
       }
     } catch (err) {

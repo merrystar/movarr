@@ -1,5 +1,6 @@
 <script lang="ts">
   import PasswordInput from '../components/PasswordInput.svelte';
+  import { localizeApiMessage } from '../apiMessage';
   import * as m from '../../paraglide/messages';
 
   interface Props {
@@ -25,7 +26,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        errorMsg = res.status === 401 ? m.login_err_invalid() : (data.detail || m.login_err_invalid());
+        errorMsg = localizeApiMessage(data, m.login_err_invalid());
         return;
       }
       await onlogin(data.username || username.trim());

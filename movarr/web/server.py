@@ -397,6 +397,17 @@ async def remove_item_from_disk(
     return True, detail, plex_refresh_rel
 
 
+class ApiError(Exception):
+    """Structured API error returning both human-readable detail and i18n code/params."""
+
+    def __init__(self, status_code: int, code: str, detail: str, **params: Any) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.code = code
+        self.detail = detail
+        self.params = params
+
+
 def create_fastapi_app(
     cfg: Config,
     settings: SettingsStore,
@@ -448,6 +459,13 @@ def create_fastapi_app(
         openapi_url="/api/openapi.json",
         lifespan=_lifespan,
     )
+
+    @app.exception_handler(ApiError)
+    async def _handle_api_error(_request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code, "params": exc.params},
+        )
 
     @app.middleware("http")
     async def auth_middleware(request: Request, call_next: Any) -> Response:
@@ -501,7 +519,7 @@ def create_fastapi_app(
     @app.post("/api/auth/setup", tags=["Auth"], summary="Complete Initial Setup", response_model=AuthUserResponse, responses={400: ERROR_RESPONSES[400]})
     async def post_auth_setup(body: AuthSetupRequest, response: Response) -> dict[str, Any]:
         if not auth_store.setup_required:
-            raise HTTPException(status_code=400, detail="Initial setup has already been completed")
+            raise ApiError(400, "auth_setup_already_done", "Initial setup has already been completed")
         try:
             auth_store.complete_setup(body.username, body.password)
         except ValueError as exc:
@@ -524,9 +542,9 @@ def create_fastapi_app(
     @app.post("/api/auth/login", tags=["Auth"], summary="Sign In", response_model=AuthUserResponse, responses={401: ERROR_RESPONSES[401]})
     async def post_auth_login(body: AuthLoginRequest, response: Response) -> dict[str, Any]:
         if auth_store.setup_required:
-            raise HTTPException(status_code=400, detail="Initial setup required")
+            raise ApiError(400, "auth_setup_required", "Initial setup required")
         if not auth_store.verify_credentials(body.username, body.password):
-            raise HTTPException(status_code=401, detail="Invalid username or password")
+            raise ApiError(401, "auth_invalid_credentials", "Invalid username or password")
         _set_session_cookie(response)
         return {"ok": True, "username": auth_store.username}
 
@@ -540,7 +558,10 @@ def create_fastapi_app(
         try:
             auth_store.update_credentials(body.current_password, body.username, body.new_password)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            msg = str(exc)
+            if "current password" in msg.lower():
+                raise ApiError(400, "auth_current_password_wrong", msg) from exc
+            raise HTTPException(status_code=400, detail=msg) from exc
         _set_session_cookie(response)
         log.info("Updated WebUI account credentials for user '%s'", auth_store.username)
         return {"ok": True, "username": auth_store.username}
@@ -694,7 +715,7 @@ def create_fastapi_app(
     async def put_settings(body: SettingsPayload) -> dict[str, Any]:
         payload = body.model_dump()
         if not isinstance(payload, dict) or not payload.get("categories"):
-            raise HTTPException(status_code=400, detail="At least one category is required")
+            raise ApiError(400, "settings_category_required", "At least one category is required")
         for raw_cat in payload.get("categories") or []:
             if isinstance(raw_cat, dict) and has_dot_path_segments(str(raw_cat.get("folder") or "")):
                 cname = str(raw_cat.get("name") or raw_cat.get("id") or "Category")
@@ -904,7 +925,7 @@ def create_fastapi_app(
             url = _val("url", cfg.plex_url)
             token = _val("token", cfg.plex_token)
             if not url or not token:
-                raise HTTPException(status_code=400, detail="Plex URL and Plex Token are required")
+                raise ApiError(400, "integration_missing_config", "Plex URL and Plex Token are required", service="Plex")
             test_cfg = dc_replace(cfg, plex_url=url, plex_token=token)
             ok = await ping_plex(test_cfg, session)
             label = "Plex"
@@ -912,7 +933,7 @@ def create_fastapi_app(
             url = _val("url", cfg.radarr_url)
             api_key = _val("api_key", cfg.radarr_api_key)
             if not url or not api_key:
-                raise HTTPException(status_code=400, detail="Radarr URL and API Key are required")
+                raise ApiError(400, "integration_missing_config", "Radarr URL and API Key are required", service="Radarr")
             test_cfg = dc_replace(cfg, radarr_url=url, radarr_api_key=api_key)
             ok = await ArrClient(test_cfg, session).ping("radarr")
             label = "Radarr"
@@ -920,7 +941,7 @@ def create_fastapi_app(
             url = _val("url", cfg.sonarr_url)
             api_key = _val("api_key", cfg.sonarr_api_key)
             if not url or not api_key:
-                raise HTTPException(status_code=400, detail="Sonarr URL and API Key are required")
+                raise ApiError(400, "integration_missing_config", "Sonarr URL and API Key are required", service="Sonarr")
             test_cfg = dc_replace(cfg, sonarr_url=url, sonarr_api_key=api_key)
             ok = await ArrClient(test_cfg, session).ping("sonarr")
             label = "Sonarr"
@@ -929,7 +950,7 @@ def create_fastapi_app(
             user = _val("user", cfg.transmission_user)
             password = _val("password", cfg.transmission_pass)
             if not url:
-                raise HTTPException(status_code=400, detail="Transmission RPC URL is required")
+                raise ApiError(400, "integration_missing_config", "Transmission RPC URL is required", service="Transmission")
             test_cfg = dc_replace(cfg, transmission_url=url, transmission_user=user, transmission_pass=password)
             ok = await TransmissionClient(test_cfg, session).ping()
             label = "Transmission"
@@ -939,7 +960,7 @@ def create_fastapi_app(
             user = _val("user", cfg.qbittorrent_user)
             password = _val("password", cfg.qbittorrent_pass)
             if not url:
-                raise HTTPException(status_code=400, detail="qBittorrent WebUI URL is required")
+                raise ApiError(400, "integration_missing_config", "qBittorrent WebUI URL is required", service="qBittorrent")
             test_cfg = dc_replace(
                 cfg,
                 qbittorrent_url=url,
@@ -953,7 +974,7 @@ def create_fastapi_app(
             read_token = _val("read_token", cfg.tmdb_read_token)
             api_key = _val("api_key", cfg.tmdb_api_key)
             if not read_token and not api_key:
-                raise HTTPException(status_code=400, detail="TMDB Read Access Token or API Key is required")
+                raise ApiError(400, "integration_missing_config", "TMDB Read Access Token or API Key is required", service="TMDB")
             headers = {"Authorization": f"Bearer {read_token}"} if read_token else {}
             params = {} if read_token else {"api_key": api_key}
             try:
@@ -978,7 +999,7 @@ def create_fastapi_app(
         elif svc == "imdb":
             api_key = _val("api_key", cfg.omdb_api_key)
             if not api_key:
-                raise HTTPException(status_code=400, detail="OMDb API Key is required")
+                raise ApiError(400, "integration_missing_config", "OMDb API Key is required", service="OMDb")
             if api_key.lower().startswith(("http://", "https://")):
                 raise HTTPException(
                     status_code=400,
@@ -1006,7 +1027,7 @@ def create_fastapi_app(
             raise HTTPException(status_code=404, detail=f"Unknown integration: {service}")
 
         if not ok:
-            raise HTTPException(status_code=400, detail=f"Could not connect to {label}. Check URL and credentials.")
+            raise ApiError(400, "integration_connect_failed", f"Could not connect to {label}. Check URL and credentials.", service=label)
         return {"ok": True, "service": svc, "detail": f"Connected to {label}!"}
 
     @app.get("/api/genres", tags=["Reference"], summary="List Genres", response_model=GenresResponse, responses={401: ERROR_RESPONSES[401]})
@@ -1335,6 +1356,12 @@ def create_fastapi_app(
                     "tmdb_id": rec.get("tmdb_id"),
                     "imdb_id": rec.get("imdb_id") or "",
                     "reason": rec.get("reason") or "",
+                    "reason_code": rec.get("reason_code") or "",
+                    "reason_params": (
+                        json.loads(rec["reason_params"])
+                        if isinstance(rec.get("reason_params"), str) and rec["reason_params"].strip().startswith("{")
+                        else (rec.get("reason_params") if isinstance(rec.get("reason_params"), dict) else {})
+                    ),
                     "src_path": rec.get("src_path") or "",
                     "dst_path": dst_raw,
                     "updated_at": float(rec.get("updated_at") or 0),
@@ -1372,13 +1399,14 @@ def create_fastapi_app(
     @app.post("/api/items/{item_id}/action", tags=["Items"], summary="Execute Item Action", response_model=OkResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
     async def post_item_action(item_id: str, body: ItemActionRequest) -> dict[str, Any]:
         if not item_action_handler:
-            raise HTTPException(status_code=503, detail="Item actions are not available")
-        ok, detail = await item_action_handler(item_id.strip(), body.action.strip().lower(), body.category_id.strip())
+            raise ApiError(503, "item_actions_unavailable", "Item actions are not available")
+        act = body.action.strip().lower()
+        ok, detail = await item_action_handler(item_id.strip(), act, body.category_id.strip())
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
         if on_download_added:
             on_download_added()
-        return {"ok": True, "detail": detail}
+        return {"ok": True, "detail": detail, "code": f"action_done_{act}"}
 
     _SUBTITLE_EXTS = {
         ".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".smi", ".sami", ".mks",
@@ -1481,7 +1509,7 @@ def create_fastapi_app(
         iid = item_id.strip()
         rec = state.get_by_id(iid)
         if not rec:
-            raise HTTPException(status_code=404, detail="Item not found")
+            raise ApiError(404, "item_not_found", "Item not found")
         st = str(rec.get("status") or "")
         real_name = str(rec.get("name") or "").strip()
         if st == "moved":
@@ -1493,7 +1521,7 @@ def create_fastapi_app(
             base_root = cfg.torrent_dir
 
         if not target_path or (not target_path.exists() and not target_path.is_symlink()):
-            raise HTTPException(status_code=404, detail="Item is not accessible on disk")
+            raise ApiError(404, "item_not_accessible", "Item is not accessible on disk")
 
         def _inspect_contents() -> dict[str, Any]:
             video_exts = {e.lower() for e in settings.video_extensions}
@@ -1976,7 +2004,7 @@ def create_fastapi_app(
         payload: InteractiveBotTestRequest | None = Body(default=None),
     ) -> dict[str, Any]:
         if not bot_hub:
-            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+            raise ApiError(503, "bots_not_initialized", "Interactive bots are not initialized")
         overrides = payload.model_dump(exclude_none=True) if payload else None
         ok, detail, test_token, expires_at = await bot_hub.test_bot(bot_id, overrides=overrides)
         if not ok:
@@ -1995,7 +2023,7 @@ def create_fastapi_app(
         token: str = Query(..., min_length=4, description="Single-use test token returned by POST /api/bots/{bot_id}/test."),
     ) -> dict[str, Any]:
         if not bot_hub:
-            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+            raise ApiError(503, "bots_not_initialized", "Interactive bots are not initialized")
         return bot_hub.get_test_status(bot_id, token)
 
     @app.post("/api/bots/telegram/detect-chat-id", tags=["Notifications"], summary="Auto-Detect Telegram Chat ID", response_model=TelegramDetectChatIdResponse, responses={400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401]})
@@ -2003,7 +2031,7 @@ def create_fastapi_app(
         payload: TelegramDetectChatIdRequest | None = Body(default=None),
     ) -> dict[str, Any]:
         if not bot_hub:
-            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+            raise ApiError(503, "bots_not_initialized", "Interactive bots are not initialized")
         token_ov = str(payload.bot_token or "").strip() if payload else ""
         ok, chat_id, detail = await bot_hub.telegram.detect_chat_id(bot_token_override=token_ov)
         if not ok:
@@ -2015,7 +2043,7 @@ def create_fastapi_app(
         token: str = Query(..., min_length=4, description="Single-use 60s test token embedded in the ntfy test action button."),
     ) -> dict[str, Any]:
         if not bot_hub:
-            raise HTTPException(status_code=503, detail="Interactive bots are not initialized")
+            raise ApiError(503, "bots_not_initialized", "Interactive bots are not initialized")
         ok, detail = bot_hub.confirm_test_token(token, edited=False)
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
@@ -2066,7 +2094,7 @@ def create_fastapi_app(
         cron_str = (body.cron or "0 3 * * *").strip()
         ok_cron, cron_err = validate_cron_expr(cron_str)
         if not ok_cron:
-            raise HTTPException(status_code=400, detail=f"Invalid cron expression: {cron_err}")
+            raise ApiError(400, "cron_invalid", f"Invalid cron expression: {cron_err}", detail=str(cron_err))
         settings.set_job_schedule(job_id, {
             "enabled": bool(body.enabled),
             "cron": cron_str,

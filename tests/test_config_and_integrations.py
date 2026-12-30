@@ -1146,6 +1146,38 @@ class TestConfigAndIntegrations(unittest.TestCase):
             targets = job._collect_tracked_targets()
             self.assertEqual([t[0] for t in targets], [series_root])
 
+    def test_structured_reason_storage_and_multiline_error_summary(self) -> None:
+        from movarr.engine import _summarize_error_detail
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = _make_cfg(td)
+            state = StateStore(cfg.db_file)
+            iid = state.set(
+                "Sample.Show",
+                status="skipped",
+                reason="No video files found",
+                reason_code="no_video_files",
+                reason_params={"count": 0},
+            )
+            rec = state.get_by_id(iid)
+            assert rec is not None
+            self.assertEqual(rec["reason_code"], "no_video_files")
+            self.assertEqual(json.loads(rec["reason_params"]), {"count": 0})
+
+            # Updating plain reason without reason_code clears stale structured code
+            state.set("Sample.Show", item_id=iid, status="pending", reason="Legacy custom note")
+            rec2 = state.get_by_id(iid)
+            assert rec2 is not None
+            self.assertEqual(rec2["reason_code"], "")
+            self.assertEqual(rec2["reason_params"], "{}")
+
+        summary, detail = _summarize_error_detail("Windows SSH move failed (rc=255)\n@@@ WARNING @@@\nHost key changed")
+        self.assertEqual(summary, "Windows SSH move failed (rc=255)")
+        self.assertIn("Host key changed", detail)
+        short_s, short_d = _summarize_error_detail("Simple single-line error")
+        self.assertEqual(short_s, "Simple single-line error")
+        self.assertEqual(short_d, "")
+
 
 if __name__ == "__main__":
     unittest.main()

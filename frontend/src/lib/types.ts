@@ -179,6 +179,8 @@ export interface TrackedItem {
   imdb_id?: string;
   dst_path?: string;
   reason: string;
+  reason_code?: string;
+  reason_params?: Record<string, unknown>;
   updated_at: number;
   can_classify: boolean;
   needs_reorganize?: boolean;

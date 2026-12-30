@@ -3,6 +3,7 @@
   import PasswordStrength from '../components/PasswordStrength.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
   import { buildUiLanguageOptions } from '../i18n';
+  import { localizeApiMessage } from '../apiMessage';
   import * as m from '../../paraglide/messages';
   import type { SelectOption } from '../types';
 
@@ -87,7 +88,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        errorMsg = data.detail || m.setup_err_failed();
+        errorMsg = localizeApiMessage(data, m.setup_err_failed());
         return;
       }
       await oncomplete(data.username || username.trim());

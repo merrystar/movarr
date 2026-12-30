@@ -67,6 +67,19 @@ from .jobs.base import next_cron_run
 log = logging.getLogger("movarr")
 
 
+def _summarize_error_detail(raw: str, max_len: int = 160) -> tuple[str, str]:
+    """Split a potentially multi-line error string into (short_summary, full_detail_or_empty)."""
+    text = str(raw or "").strip()
+    if not text:
+        return "", ""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    first = lines[0] if lines else text
+    if len(lines) > 1 or len(first) > max_len:
+        summary = first[:max_len].rstrip() + ("…" if len(first) > max_len else "")
+        return summary, text
+    return first, ""
+
+
 class MovarrEngine:
     """Central async daemon coordinating Torrent scanning, classification, bots, and FastAPI WebUI."""
 
@@ -525,6 +538,8 @@ class MovarrEngine:
                         category=prev_cat.id if prev_cat else None,
                         case_label=prev_cat.name if prev_cat else "Duplicate",
                         reason=f"Duplicate item detected in Inbox — destination already exists ({duplicate_existing_dst})",
+                        reason_code="duplicate_inbox",
+                        reason_params={"dst": str(duplicate_existing_dst)},
                         locale=str(rec.get("locale") or ""),
                         matched_title=str(rec.get("matched_title") or ""),
                         tmdb_id=rec.get("tmdb_id"),
@@ -541,7 +556,13 @@ class MovarrEngine:
 
             if result.action == "skip":
                 if not self.cfg.dry_run:
-                    self.state.set(p.name, status="skipped", reason=result.reason)
+                    self.state.set(
+                        p.name,
+                        status="skipped",
+                        reason=result.reason,
+                        reason_code=result.reason_code,
+                        reason_params=result.reason_params,
+                    )
                     self._stability.forget(p.name)
                 continue
 
@@ -882,6 +903,8 @@ class MovarrEngine:
                         tmdb_id=res.tmdb_id,
                         imdb_id=res.imdb_id,
                         reason=res.reason,
+                        reason_code=res.reason_code,
+                        reason_params=res.reason_params,
                         split=dump_split({**split, "phase": "splitting"}),
                     )
                 )
@@ -895,8 +918,14 @@ class MovarrEngine:
                             await move_within_inbox(self.cfg, f"{prefix}/{fn}", f"{n}/{fn}")
             except Exception as exc:
                 log.exception("Split failed for %s", name)
-                merged, detail = await self._merge_split_group(base["id"], f"Split failed: {exc}")
-                return False, f"Split failed: {exc}" + ("" if merged else f" ({detail})")
+                summary, full_detail = _summarize_error_detail(str(exc))
+                merged, detail = await self._merge_split_group(
+                    base["id"],
+                    f"Split failed: {summary}",
+                    reason_code="split_failed",
+                    reason_params={"summary": summary, **({"detail": full_detail} if full_detail else {})},
+                )
+                return False, f"Split failed: {summary}" + ("" if merged else f" ({detail})")
             link_plans: list[Any] = [None] * len(ids)
             if use_links:
                 link_plans = split_link_plans(inbox / name, records)
@@ -996,10 +1025,19 @@ class MovarrEngine:
             for r, s in group:
                 self.state.update_by_id(str(r["id"]), split=dump_split({**s, "phase": "merging"}))
             return await self._merge_split_group(
-                str(split["id"]), "Reverted to Inbox (awaiting manual classification)"
+                str(split["id"]),
+                "Reverted to Inbox (awaiting manual classification)",
+                reason_code="reverted_to_inbox",
             )
 
-    async def _unlink_split_group(self, group_id: str, reason: str) -> tuple[bool, str]:
+    async def _unlink_split_group(
+        self,
+        group_id: str,
+        reason: str,
+        *,
+        reason_code: str = "",
+        reason_params: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
         """Symlink mode: drop the links of every part; the original pack never left Inbox."""
         group = self._split_group(group_id)
         if not group or group[0][1].get("kind") != "rest":
@@ -1023,10 +1061,25 @@ class MovarrEngine:
                 return False, detail
         for r, _ in group[1:]:
             self.state.delete_by_id(str(r["id"]))
-        self.state.update_by_id(str(rest["id"]), status="pending", reason=reason, dst_path="", split="")
+        self.state.update_by_id(
+            str(rest["id"]),
+            status="pending",
+            reason=reason,
+            reason_code=reason_code,
+            reason_params=reason_params or {},
+            dst_path="",
+            split="",
+        )
         return True, f"Returned `{pack}` to Inbox as one item (pending manual classification)"
 
-    async def _merge_split_group(self, group_id: str, reason: str) -> tuple[bool, str]:
+    async def _merge_split_group(
+        self,
+        group_id: str,
+        reason: str,
+        *,
+        reason_code: str = "",
+        reason_params: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
         """Put pieces waiting in Inbox back into their pack. Safe to repeat; caller holds the move lock."""
         group = self._split_group(group_id)
         if not group or group[0][1].get("kind") != "rest":
@@ -1057,7 +1110,14 @@ class MovarrEngine:
         except Exception as exc:
             log.exception("Could not merge split pack %s", pack)
             return False, f"Could not merge `{pack}`: {exc}"
-        self.state.update_by_id(str(rest["id"]), status="pending", reason=reason, split="")
+        self.state.update_by_id(
+            str(rest["id"]),
+            status="pending",
+            reason=reason,
+            reason_code=reason_code,
+            reason_params=reason_params or {},
+            split="",
+        )
         return True, f"Returned `{pack}` to Inbox as one item (pending manual classification)"
 
     async def _recover_split_groups(self) -> None:
@@ -1070,10 +1130,10 @@ class MovarrEngine:
         for group_id, linked in interrupted.items():
             reason = "Interrupted split was merged back"
             if linked:
-                ok, detail = await self._unlink_split_group(group_id, reason)
+                ok, detail = await self._unlink_split_group(group_id, reason, reason_code="split_interrupted")
             else:
                 async with self._move_lock:
-                    ok, detail = await self._merge_split_group(group_id, reason)
+                    ok, detail = await self._merge_split_group(group_id, reason, reason_code="split_interrupted")
             log.log(logging.INFO if ok else logging.WARNING, "Split recovery: %s", detail)
 
     async def _prompt_manual(self, name: str, result: Classification) -> None:
@@ -1086,6 +1146,8 @@ class MovarrEngine:
             tmdb_id=result.tmdb_id,
             imdb_id=result.imdb_id,
             reason=result.reason,
+            reason_code=result.reason_code,
+            reason_params=result.reason_params,
         )
         if self.bot_hub:
             await self.bot_hub.ask_all(iid, name, result)
@@ -1699,6 +1761,7 @@ class MovarrEngine:
                     src_path=str(inbox_target),
                     dst_path="",
                     reason="Reverted to Inbox (awaiting manual classification)",
+                    reason_code="reverted_to_inbox",
                 )
 
                 if old_rel_dir and self.http_session is not None and self.settings.integration_enabled("plex"):
@@ -1855,6 +1918,8 @@ class MovarrEngine:
                     tmdb_id=res.tmdb_id,
                     imdb_id=res.imdb_id,
                     reason=res.reason,
+                    reason_code=res.reason_code,
+                    reason_params=res.reason_params,
                 )
                 updated_rec = (self.state.get_by_id(rec_id) if rec_id else None) or rec
                 ok, detail = await self.relocate_moved_item(updated_rec, res.category)
@@ -1909,9 +1974,14 @@ class MovarrEngine:
                     matched_title=res.matched_title,
                     tmdb_id=res.tmdb_id,
                     imdb_id=res.imdb_id,
-                    reason=f"{res.reason} — {detail}",
+                    reason=f"{res.reason} — {_summarize_error_detail(detail)[0]}",
+                    reason_code="move_failed",
+                    reason_params={
+                        "summary": _summarize_error_detail(detail)[0],
+                        **({"detail": _summarize_error_detail(detail)[1]} if _summarize_error_detail(detail)[1] else {}),
+                    },
                 )
-                return False, f"Reclassified `{name}` but move failed: {detail}"
+                return False, f"Reclassified `{name}` but move failed: {_summarize_error_detail(detail)[0]}"
 
             self.state.set(
                 name,
@@ -1923,6 +1993,8 @@ class MovarrEngine:
                 tmdb_id=res.tmdb_id,
                 imdb_id=res.imdb_id,
                 reason=res.reason,
+                reason_code=res.reason_code,
+                reason_params=res.reason_params,
             )
             return True, f"Reclassified `{name}`: {res.reason}"
         finally:

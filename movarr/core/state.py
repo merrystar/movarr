@@ -51,6 +51,8 @@ class StateStore:
                     tmdb_id INTEGER,
                     imdb_id TEXT DEFAULT '',
                     reason TEXT DEFAULT '',
+                    reason_code TEXT DEFAULT '',
+                    reason_params TEXT DEFAULT '{}',
                     message_id INTEGER,
                     src_path TEXT DEFAULT '',
                     dst_path TEXT DEFAULT '',
@@ -74,6 +76,10 @@ class StateStore:
                 conn.execute("ALTER TABLE items ADD COLUMN split TEXT DEFAULT ''")
             if "move_backend" not in existing_cols:
                 conn.execute("ALTER TABLE items ADD COLUMN move_backend TEXT DEFAULT ''")
+            if "reason_code" not in existing_cols:
+                conn.execute("ALTER TABLE items ADD COLUMN reason_code TEXT DEFAULT ''")
+            if "reason_params" not in existing_cols:
+                conn.execute("ALTER TABLE items ADD COLUMN reason_params TEXT DEFAULT '{}'")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS job_runs (
@@ -232,6 +238,8 @@ class StateStore:
             "tmdb_id": existing.get("tmdb_id"),
             "imdb_id": existing.get("imdb_id", ""),
             "reason": existing.get("reason", ""),
+            "reason_code": existing.get("reason_code", ""),
+            "reason_params": existing.get("reason_params", "{}") or "{}",
             "message_id": existing.get("message_id"),
             "src_path": existing.get("src_path", ""),
             "dst_path": existing.get("dst_path", ""),
@@ -240,16 +248,29 @@ class StateStore:
             "created_at": existing.get("created_at", now),
             "updated_at": now,
         }
+        # Reset stale structured reason when caller updates plain reason without a code
+        if "reason" in fields and "reason_code" not in fields:
+            merged["reason_code"] = ""
+            merged["reason_params"] = "{}"
         for k, v in fields.items():
             if k in merged and k not in ("id", "name", "created_at"):
-                merged[k] = "" if (v is None and k not in ("tmdb_id", "message_id")) else v
+                if k == "reason_params":
+                    if isinstance(v, dict):
+                        merged[k] = json.dumps(v, ensure_ascii=False)
+                    elif isinstance(v, str) and v.strip():
+                        merged[k] = v
+                    else:
+                        merged[k] = "{}"
+                else:
+                    merged[k] = "" if (v is None and k not in ("tmdb_id", "message_id")) else v
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO items(
                     id, name, status, category, suggested, locale, matched_title,
-                    tmdb_id, imdb_id, reason, message_id, src_path, dst_path, split, move_backend, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tmdb_id, imdb_id, reason, reason_code, reason_params,
+                    message_id, src_path, dst_path, split, move_backend, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     status=excluded.status,
@@ -260,6 +281,8 @@ class StateStore:
                     tmdb_id=excluded.tmdb_id,
                     imdb_id=excluded.imdb_id,
                     reason=excluded.reason,
+                    reason_code=excluded.reason_code,
+                    reason_params=excluded.reason_params,
                     message_id=excluded.message_id,
                     src_path=excluded.src_path,
                     dst_path=excluded.dst_path,
@@ -278,6 +301,8 @@ class StateStore:
                     merged["tmdb_id"],
                     merged["imdb_id"],
                     merged["reason"],
+                    merged["reason_code"],
+                    merged["reason_params"],
                     merged["message_id"],
                     merged["src_path"],
                     merged["dst_path"],
