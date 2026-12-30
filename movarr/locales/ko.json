@@ -8,6 +8,8 @@
   "bot_item_already_processed": "이미 처리된 항목입니다 (`{status}`).",
   "bot_ignored": "🙈 **무시 처리됨**: `{name}` (원본 위치 유지)",
   "bot_moved": "✅ **이동 완료**: `{name}` → {detail}",
+  "bot_torrent_added": "{client}에 추가됨: `{name}`",
+  "bot_torrent_already_added": "{client}에 이미 있음: `{name}`",
   "bot_move_failed": "⚠️ `{name}` 이동 실패: `{detail}`",
   "bot_classification_needed": "🤔 **분류 확인이 필요합니다**\n- 항목: `{name}`\n- 판단: {case_label}{locale_note} — {reason}",
   "bot_source_removed": "🗑️ **원본 파일 사라짐 (자동 종료)**: `{name}`",

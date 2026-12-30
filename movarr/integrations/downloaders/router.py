@@ -8,6 +8,7 @@ from typing import Any
 import aiohttp
 
 from ...core.config import Config, SettingsStore
+from ...core.i18n import t
 from .base import BaseDownloadClient, DownloadItem, path_matches_inbox
 from .qbittorrent import QBittorrentClient
 from .transmission import TransmissionClient
@@ -141,12 +142,23 @@ class DownloadClientRouter:
         if not client:
             return False, "No active torrent download client is configured (enable Transmission or qBittorrent in Settings → Integrations)"
         save_path = self._effective_inbox_root(client.backend_id)
-        return await client.add_torrent(
+        ok, detail = await client.add_torrent(
             magnet=magnet,
             torrent_bytes=torrent_bytes,
             filename=filename,
             save_path=save_path,
         )
+        if ok:
+            lang = getattr(self.settings, "ui_language", "en") or "en"
+            for prefix, key in (
+                (f"Added to {client.label}: ", "bot_torrent_added"),
+                (f"Already in {client.label}: ", "bot_torrent_already_added"),
+            ):
+                if detail.startswith(prefix):
+                    tname = detail[len(prefix):]
+                    detail = t(key, lang, client=client.label, name=tname)
+                    break
+        return ok, detail
 
     async def pause(self, backend: str, item_id: str) -> bool:
         client = self.get_client(backend)

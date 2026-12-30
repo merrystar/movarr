@@ -8,6 +8,8 @@
   "bot_item_already_processed": "This item has already been processed (`{status}`).",
   "bot_ignored": "🙈 **Ignored**: `{name}` (kept in Inbox)",
   "bot_moved": "✅ **Moved**: `{name}` → {detail}",
+  "bot_torrent_added": "Added to {client}: `{name}`",
+  "bot_torrent_already_added": "Already in {client}: `{name}`",
   "bot_move_failed": "⚠️ Move failed for `{name}`: `{detail}`",
   "bot_classification_needed": "🤔 **Classification Needed**\n- Item: `{name}`\n- Analysis: {case_label}{locale_note} — {reason}",
   "bot_source_removed": "🗑️ **Source Removed (Auto-Closed)**: `{name}`",
