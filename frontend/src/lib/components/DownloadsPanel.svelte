@@ -144,7 +144,7 @@
       const data = await res.json();
       if (res.ok && data.ok) {
         magnetInput = '';
-        ontoast(data.detail || m.downloads_toast_added());
+        ontoast(m.downloads_toast_added());
         await fetchDownloads();
       } else {
         ontoast(m.downloads_toast_add_failed({ detail: String(data.detail || res.status) }));
@@ -185,7 +185,7 @@
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        ontoast(data.detail || m.downloads_toast_added_file({ name: file.name }));
+        ontoast(m.downloads_toast_added_file({ name: file.name }));
         await fetchDownloads();
       } else {
         ontoast(m.downloads_toast_upload_failed({ detail: String(data.detail || res.status) }));

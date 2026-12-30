@@ -25,7 +25,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        errorMsg = data.detail || m.login_err_invalid();
+        errorMsg = res.status === 401 ? m.login_err_invalid() : (data.detail || m.login_err_invalid());
         return;
       }
       await onlogin(data.username || username.trim());

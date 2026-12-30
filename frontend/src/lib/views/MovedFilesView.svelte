@@ -620,7 +620,7 @@
         const next = { ...selectedIds };
         delete next[it.id];
         selectedIds = next;
-        ontoast(data.detail || m.queue_toast_record_removed());
+        ontoast(deleteFiles ? m.queue_toast_removed_from_disk() : m.queue_toast_record_removed());
         await onrefresh();
       } else {
         ontoast(m.queue_toast_remove_failed({ detail: String(data.detail || data.error || res.status) }));

@@ -193,12 +193,12 @@
         if (Array.isArray(data.title_parsers)) {
           localTitleParsers = data.title_parsers;
         }
-        ontoast(data.detail || 'Installed!');
+        ontoast(m.toast_parser_installed());
       } else {
-        ontoast('Install failed: ' + (data.detail || data.error || res.status));
+        ontoast(m.toast_install_failed({ detail: String(data.detail || data.error || res.status) }));
       }
     } catch (err) {
-      ontoast('Install error: ' + err);
+      ontoast(m.toast_install_error({ error: String(err) }));
     } finally {
       installingParserId = null;
     }
@@ -217,14 +217,14 @@
       if (res.ok) {
         customParserCheck = {
           ok: Boolean(data.ok),
-          detail: String(data.detail || (data.ok ? 'Valid module' : 'Validation failed')),
+          detail: String(data.detail || (data.ok ? m.toast_valid_module() : m.toast_validation_failed())),
           hooks: Array.isArray(data.hooks) ? data.hooks : [],
         };
       } else {
         customParserCheck = { ok: false, detail: String(data.detail || `HTTP ${res.status}`) };
       }
     } catch {
-      customParserCheck = { ok: false, detail: 'Network error while validating module.' };
+      customParserCheck = { ok: false, detail: m.toast_validation_network_err() };
     } finally {
       validatingCustomParser = false;
     }
@@ -248,7 +248,7 @@
       if (res.ok && Array.isArray(data.results)) {
         compareResults = data.results;
       } else {
-        compareError = data.detail || `Comparison failed (HTTP ${res.status})`;
+        compareError = data.detail || m.toast_compare_failed({ status: String(res.status) });
       }
     } catch (err) {
       compareError = String(err);
@@ -276,18 +276,18 @@
       if (res.ok && data.ok) {
         testServiceResult = {
           ...testServiceResult,
-          [svc]: { ok: true, text: data.detail || 'Connected!' },
+          [svc]: { ok: true, text: m.toast_connected() },
         };
       } else {
         testServiceResult = {
           ...testServiceResult,
-          [svc]: { ok: false, text: data.detail || `Connection failed (HTTP ${res.status})` },
+          [svc]: { ok: false, text: data.detail || m.toast_connection_failed({ status: String(res.status) }) },
         };
       }
     } catch (err) {
       testServiceResult = {
         ...testServiceResult,
-        [svc]: { ok: false, text: `Network error: ${err}` },
+        [svc]: { ok: false, text: m.toast_network_error({ error: String(err) }) },
       };
     } finally {
       testingService = { ...testingService, [svc]: false };

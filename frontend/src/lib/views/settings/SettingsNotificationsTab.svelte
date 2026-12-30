@@ -234,12 +234,12 @@
       const data = await res.json();
       if (res.ok && data.ok && data.chat_id) {
         settings.interactive_bots.telegram.chat_id = String(data.chat_id);
-        ontoast(data.detail || `Detected Chat ID: ${data.chat_id}`);
+        ontoast(m.toast_telegram_chat_detected({ id: String(data.chat_id) }));
       } else {
-        ontoast('Detect failed: ' + (data.detail || res.status));
+        ontoast(m.toast_detect_failed({ detail: String(data.detail || res.status) }));
       }
     } catch (err) {
-      ontoast('Detect error: ' + err);
+      ontoast(m.toast_detect_error({ error: String(err) }));
     } finally {
       detectingTelegramChatId = false;
     }
@@ -251,7 +251,7 @@
       discordInviteCopied = true;
       window.setTimeout(() => { discordInviteCopied = false; }, 2000);
     } catch {
-      ontoast('Failed to copy invite URL');
+      ontoast(m.toast_copy_failed());
     }
   }
 
@@ -261,7 +261,7 @@
       slackManifestCopied = true;
       window.setTimeout(() => { slackManifestCopied = false; }, 2000);
     } catch {
-      ontoast('Failed to copy manifest');
+      ontoast(m.toast_copy_failed());
     }
   }
 
@@ -321,7 +321,7 @@
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        ontoast(data.detail || 'Test sent!');
+        ontoast(m.toast_test_sent());
         if (data.test_token && data.expires_at) {
           const nowSec = Date.now() / 1000;
           const nextState: Record<string, BotTestState> = {
@@ -338,10 +338,10 @@
           saveBotTestStates(nextState);
         }
       } else {
-        ontoast('Test failed: ' + (data.detail || res.status));
+        ontoast(m.toast_test_failed({ detail: String(data.detail || res.status) }));
       }
     } catch (err) {
-      ontoast('Test error: ' + err);
+      ontoast(m.toast_test_error({ error: String(err) }));
     } finally {
       testingBotId = null;
     }
@@ -397,12 +397,12 @@
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        ontoast(data.detail || 'Test sent!');
+        ontoast(m.toast_test_sent());
       } else {
-        ontoast('Test failed: ' + (data.detail || data.error || res.status));
+        ontoast(m.toast_test_failed({ detail: String(data.detail || data.error || res.status) }));
       }
     } catch (err) {
-      ontoast('Test error: ' + err);
+      ontoast(m.toast_test_error({ error: String(err) }));
     } finally {
       testingNotifIdx = null;
     }

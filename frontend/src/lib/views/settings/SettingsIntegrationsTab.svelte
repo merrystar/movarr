@@ -151,7 +151,7 @@
       if (!res.ok || !data.ok) {
         if (popup && !popup.closed) popup.close();
         plexAuthWaiting = false;
-        ontoast('Plex sign-in failed: ' + (data.detail || res.status));
+        ontoast(m.toast_plex_signin_failed({ detail: String(data.detail || res.status) }));
         return;
       }
       plexAuthUrl = String(data.auth_url);
@@ -193,7 +193,7 @@
     } catch (err) {
       if (popup && !popup.closed) popup.close();
       plexAuthWaiting = false;
-      ontoast('Plex sign-in error: ' + err);
+      ontoast(m.toast_plex_signin_error({ error: String(err) }));
     }
   }
 
@@ -229,18 +229,18 @@
       if (res.ok && data.ok) {
         testServiceResult = {
           ...testServiceResult,
-          [svc]: { ok: true, text: data.detail || 'Connected!' },
+          [svc]: { ok: true, text: m.toast_connected() },
         };
       } else {
         testServiceResult = {
           ...testServiceResult,
-          [svc]: { ok: false, text: data.detail || `Connection failed (HTTP ${res.status})` },
+          [svc]: { ok: false, text: data.detail || m.toast_connection_failed({ status: String(res.status) }) },
         };
       }
     } catch (err) {
       testServiceResult = {
         ...testServiceResult,
-        [svc]: { ok: false, text: `Network error: ${err}` },
+        [svc]: { ok: false, text: m.toast_network_error({ error: String(err) }) },
       };
     } finally {
       testingService = { ...testingService, [svc]: false };
